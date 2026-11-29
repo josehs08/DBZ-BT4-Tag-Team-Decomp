@@ -209,6 +209,7 @@ static struct {
     uint64_t goNs, stateNs;
     int dirty;
     int byCode, watchGen, relayGen, relayAsked;
+    int club; /* made as the friends' room: it may turn out to be there already (timers) */
     struct { uint32_t ip; uint64_t since; } pend[16];
     uint32_t told[64];         /* (room codes: the members the service has told of, by a hash of their first address) */
     int toldCount;
@@ -507,7 +508,7 @@ int Port_LobbyCreate(int byCode, int port, int battle, int time, int speed, int 
     SDL_LockSpinlock(&sLock); /* (shown as under way at once) */
     memset(&sView, 0, sizeof(sView));
     sView.state = 1;
-    sView.owner = 1;
+    sView.owner = byCode != 2; /* (the friends' room: not known yet) */
     sView.port = byCode ? 0 : port; /* (the page says "opening the port" meanwhile) */
     SDL_UnlockSpinlock(&sLock);
     queue_put(&c);
@@ -2073,6 +2074,8 @@ static void result_watch(uint32_t gen) {
     }
 }
 
+static void join_found(const char addrs[][64], int count, const char *code, const char *self);
+
 /* Timers of both, with the session or without. */
 static void timers(void) {
     uint64_t now = now_ns();
@@ -2084,6 +2087,11 @@ static void timers(void) {
         if (sL.byCode && NetIo_SessionMode() == 0 && !NetIo_SessionStarting()) {
             MatchStatus st;
             Match_Poll(&st);
+            if (sL.club && sL.state == 1 && st.state == 3 && st.lobby) {
+                /* the friends' room is there already: this game is its member, with this socket */
+                join_found((const char (*)[64])st.peerAddr, st.peerCount, st.code, st.self);
+                return;
+            }
             if (st.code[0] != '\0' && strcmp(st.code, sL.code) != 0) {
                 SDL_strlcpy(sL.code, st.code, sizeof(sL.code));
                 fprintf(stderr, "bt3: lobby: code '%s'\n", sL.code);
@@ -2347,7 +2355,8 @@ static void owner_start(int byCode, int port, const char *r) {
     }
     sL.on = 1;
     sL.state = byCode ? 1 : 2;
-    sL.byCode = byCode;
+    sL.byCode = byCode != 0;
+    sL.club = byCode == 2;
     sL.port = local;
     sL.battle = (int)(signed char)r[0] % 5;
     sL.time = (int)(signed char)r[1] % 5;
@@ -2372,6 +2381,7 @@ static void owner_start(int byCode, int port, const char *r) {
     table_make();
     if (byCode) {
         Relay_Close(-1);
+        Match_Club(sL.club);
         Match_Begin(5, NetIo_Sock(), local, "", NetIo_MyName(), NetIo_Version());
     }
     fprintf(stderr, "bt3: lobby: made%s, on port %d\n", byCode ? " (a room code is asked for)" : "", local);

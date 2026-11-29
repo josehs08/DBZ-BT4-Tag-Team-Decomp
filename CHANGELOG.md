@@ -1,3 +1,21 @@
+# 0.1.39.5 R6
+
+- Friends Room: a new first button on the online menu. The first player opens a lobby; the others join it without a code.
+- The matchmaking service hands out the open friends lobby; it needs the updated Worker.
+
+<!-- bt4-update:en
+- New Friends Room button: enter your group's lobby without a code. The first one in opens it.
+- Everyone needs this version. If the room owner leaves, press the button again to open a new one.
+-->
+<!-- bt4-update:es
+- Nuevo botón Sala de amigos: entra en la sala del grupo sin código. El primero que entra la abre.
+- Todos necesitan esta versión. Si el dueño sale, pulsa de nuevo el botón para abrir otra sala.
+-->
+<!-- bt4-update:pt
+- Novo botão Friends Room: entre na sala do grupo sem código. O primeiro a entrar a abre.
+- Todos precisam desta versão. Se o dono sair, pressione o botão novamente para abrir outra sala.
+-->
+
 # 0.1.39.5 R5
 
 - First release of this fork: updates come from josehs08/DBZ-BT4-Tag-Team-Decomp, signed with its own key.

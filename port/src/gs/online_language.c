@@ -8,6 +8,9 @@ void PortOnline_Raw(int on){if(on)sRaw++;else if(sRaw)sRaw--;}
 static const char *const kText[][2]={
 {"Fighters online: ","Luchadores en l\u00ednea: "},
 {"Create Match","Crear partida"},
+{"Friends Room","Sala de amigos"},
+{"Enter your group's room, no code needed. The first one in opens it.","Entra en la sala del grupo, sin c\u00f3digo. El primero que entra la abre."},
+{"The matchmaking service does not know the friends room yet.","El servicio de salas a\u00fan no admite la sala de amigos."},
 {"CREATE MATCH","CREAR PARTIDA"},
 {"Free for All","Todos contra todos"},
 {"FREE FOR ALL","TODOS CONTRA TODOS"},

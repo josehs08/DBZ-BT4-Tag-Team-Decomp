@@ -1,0 +1,51 @@
+# Sala de amigos: despliegue y pruebas
+
+Nuevo botón "Sala de amigos" (primero del menú online). El primero que entra crea el lobby; los demás entran en él
+sin escribir código. Solo afecta a los lobbies, no a Tag Team.
+
+## 1. Worker `bt4-salas`
+
+Redesplegado con `port/matchmaking/worker.js`. Probado contra el Worker real: crear la sala, recibir el mismo código,
+entrar, ver al miembro, cerrar y crear una nueva. Para volver atrás: Deployments -> Rollback.
+
+## 2. Publicar la versión del juego
+
+La revisión R6 ya está preparada en `port/include/bt4_version.h`, `port/release/BT4_VERSION.txt` y `CHANGELOG.md`.
+Pasos: commit, push de `mi-version`, tag `v0.1.39.5-R6`, esperar al workflow y publicar el
+borrador. Ver `port/release/README.md`. El actualizador busca las releases de este fork
+(`PORT_UPDATE_REPO`), así que la actualización llega sola a quien ya tenga la R5. Los 3 deben tener la misma versión.
+
+## 3. Comprobado
+
+- `node port/matchmaking/test.mjs`: todas las pruebas pasan, incluidas las 8 nuevas (con base de datos simulada).
+- La consulta SQL nueva se ejecuta contra `schema.sql` en SQLite.
+- `net_match.c` y `net_lobby.c`: revisión de sintaxis de clang con `-Werror=implicit-function-declaration`, sin
+  errores ni avisos nuevos. `port_tbo.c`: revisión de sintaxis con los avisos desactivados. `online_language.c`: sin
+  errores.
+- `cloudflare/lobby.js` tiene el mismo cambio y pasa las mismas pruebas; `cloudflare/tests` pasa.
+- `tools/review/tests`: 100 pruebas, 2 errores (`test_online_authority`, `test_potara`) que fallan igual sin el cambio.
+
+## 4. Sin comprobar
+
+- Compilar y enlazar el juego completo.
+- El menú en pantalla (7 botones).
+- La conexión real entre jugadores a través del Worker desplegado.
+
+## 5. Checklist en el juego
+
+- [ ] El menú online muestra 7 opciones y "Luchadores en línea" no se solapa con la última.
+- [ ] Jugador A pulsa "Sala de amigos": se crea la sala.
+- [ ] Jugadores B y C pulsan el mismo botón: entran en la sala de A sin código.
+- [ ] Se juega un combate (dos luchan, el tercero observa) y se vuelve al lobby.
+- [ ] Un jugador sale y vuelve a entrar con el botón.
+- [ ] A cierra la sala: B pulsa el botón y se crea una nueva.
+- [ ] A cierra el juego de golpe: esperar 30 segundos y pulsar de nuevo; se crea una sala nueva.
+- [ ] Dos pulsan a la vez: acaban en la misma sala.
+- [ ] "Crear partida" y "Unirse" con código siguen funcionando.
+
+## Limitaciones
+
+- Cualquiera que tenga esta versión del fork y pulse el botón entra en la misma sala. El dueño puede expulsarlo.
+- Si el dueño sale, la sala se cierra para todos (como en cualquier lobby).
+- Si el dueño pierde la conexión más de 30 segundos, el siguiente que pulse crea otra sala.
+- La traducción al portugués del botón no está incluida.

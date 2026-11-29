@@ -650,5 +650,28 @@ rooms.clear();
     check("no columns: an older game as before", o.role === "host");
     noLocColumn = false;
 }
+// the friends' room: no code to pass around
+{
+    rooms.clear(); used.clear(); watchers.clear();
+    const club = (ip, v = 3) => post("host", ip, { v, rel: 139, name: "F", addrs: [ip + ":7000"], lobby: true, club: true });
+    const first = await club("198.51.100.20");
+    check("friends: the first one makes the room", first.club === "host" && first.code.length === 6 && !!first.key && rooms.get(first.code).lobby === 1);
+    const second = await club("203.0.113.21"), third = await club("203.0.113.22");
+    check("friends: the next two are given its code, and no key", second.club === "join" && third.club === "join" && second.code === first.code && third.code === first.code && !("key" in second) && rooms.size === 1);
+    const joined = await post("join", "203.0.113.21", { v: 3, rel: 139, lobby: 1, code: second.code, name: "G", addrs: ["203.0.113.21:8000"] });
+    check("friends: they join it as any lobby", joined.lobby === true && !!joined.key && !!joined.peer);
+    check("friends: quick match does not count it", Object.values((await post("queues", "203.0.113.23", { v: 3 })).waiting).every((n) => n === 0));
+    const other = await club("203.0.113.24", 4);
+    check("friends: another version gets a room of its own", other.club === "host" && other.code !== first.code);
+    rooms.get(first.code).made -= 31; // its owner stopped asking
+    const next = await club("203.0.113.25");
+    check("friends: a room left behind is passed over", next.club === "host" && next.code !== first.code);
+    await post("poll", "203.0.113.25", { code: next.code, key: next.key, watch: true, keep: true });
+    await post("leave", "203.0.113.25", { code: next.code, key: next.key });
+    const after = await club("203.0.113.26");
+    check("friends: once its owner leaves, the next one makes a new room", after.club === "host");
+    const plain = await post("host", "203.0.113.27", { v: 3, rel: 139, name: "P", addrs: ["203.0.113.27:7000"], lobby: true });
+    check("friends: an ordinary lobby is as before", !("club" in plain) && rooms.get(plain.code).queue === null);
+}
 console.log(fails === 0 ? "all passed" : fails + " failed");
 process.exit(fails === 0 ? 0 : 1);

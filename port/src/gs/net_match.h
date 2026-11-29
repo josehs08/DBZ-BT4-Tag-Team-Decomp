@@ -33,6 +33,8 @@ void Match_Begin(int role, int sock, int localPort, const char *code, const char
 int Match_SocketBusy(void); /* the search's thread is using the match's socket (asking for a relay address): hands off */
 void Match_RelayAsk(void);  /* a lobby's owner: a member cannot reach it directly, a relay address is wanted (once) */
 int Match_RelayGen(void);   /* raised each time this side has got a relay address (a lobby's owner: permissions are due) */
+void Match_Club(int on);    /* role 5, before Match_Begin: the friends' lobby. If there is one already, the search ends as a join
+                               of it does (state 3, `lobby`, `code`); if not, this game makes it (state 2) */
 void Match_Watch(int on);   /* a host lets spectators in: its room is kept while the match is on (see net_match.c) */
 void Match_Area(const char *area); /* a quick match: where to look ("auto", "any" or a region: "EU"), set before Match_Begin */
 int Match_Watchers(char out[][64], int max, int *gen); /* the spectators' addresses ("seen=" too); *gen: changes */

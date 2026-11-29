@@ -326,13 +326,14 @@ extern const char *Port_TagPlayerName(int seat), *Port_TagCode(void), *Port_TagE
 #define TB_TOURNAMENT_STAGE 4 /* the World Tournament Stage, at noon */
 
 /* the hub's modes, in the order of the list */
-#define HUB_QUICK 0
-#define HUB_CREATE 1
-#define HUB_JOIN 2
-#define HUB_TAG 3
-#define HUB_TOURNAMENT 4
-#define HUB_PROFILE 5
-#define HUB_COUNT 6
+#define HUB_FRIENDS 0
+#define HUB_QUICK 1
+#define HUB_CREATE 2
+#define HUB_JOIN 3
+#define HUB_TAG 4
+#define HUB_TOURNAMENT 5
+#define HUB_PROFILE 6
+#define HUB_COUNT 7
 
 /* Create Room's rows */
 #define CR_METHOD 0
@@ -480,9 +481,10 @@ static char *Tb_Fmt(char *format) {
     return Port_TrLine(format, buf[k], 160) ? buf[k] : format;
 }
 
-static char *sTbHubName[HUB_COUNT]={"Quick Match","Create Match","Join","Tag Team","Tournament","Profile"};
-static const s32 sTbHubReady[HUB_COUNT]={1,1,1,1,1,1};
+static char *sTbHubName[HUB_COUNT]={"Friends Room","Quick Match","Create Match","Join","Tag Team","Tournament","Profile"};
+static const s32 sTbHubReady[HUB_COUNT]={1,1,1,1,1,1,1};
 static char *sTbHubSay[HUB_COUNT]={
+    "Enter your group's room, no code needed. The first one in opens it.",
     "Search for an opponent in a public queue.",
     "Open a lobby, choose the rules and invite players or spectators.",
     "Join a lobby with its code or the host address.",
@@ -1217,6 +1219,8 @@ static void Tb_HubUpdate(s32 live) {
     Ps_Move(&sTb->hubCur, HUB_COUNT);
     if (pad->gamePressed & PADG_CROSS) {
         switch (sTb->hubCur) {
+        case HUB_FRIENDS:
+            Tb_LobbyCreate(2);break;
         case HUB_QUICK:
             Snd_PlaySe(1, 1);
             sTb->quickFromTag=0;sTb->queue=Port_Setting("tbo_queue",0)==1;
@@ -1684,7 +1688,7 @@ static void Tb_Radar(f32 cx, f32 cy, f32 r) {
 }
 
 static f32 Tb_HubRowY(s32 i) {
-    return 68.0f + 24.5f * (f32)i; /* the last bar (under the cursor: to +27) ends above the box (y 326) */
+    return 68.0f + 24.5f * (f32)i; /* the last bar (under the cursor: to +27) ends above "Fighters online" */
 }
 
 static f32 Tb_HubRowEnd(s32 i) {
@@ -1728,7 +1732,7 @@ static void Tb_DrawHubText(void) {
     Ps_Copy(presence,(char*)PortOnline_Text("Fighters online: "),sizeof(presence));
     if(online<0)Ps_Cat(presence,"...",sizeof(presence));
     else {char value[16];sprintf(value,"%d",online);Ps_Cat(presence,value,sizeof(presence));}
-    Ps_Text(22,236,presence,.68f,270,2);
+    Ps_Text(22,248,presence,.68f,270,2);
 
     for (i = 0; i < HUB_COUNT; i++) {
         f32 y = Tb_HubRowY(i);
@@ -2274,6 +2278,7 @@ static char *sTbNetLines[] = {
     "Too many have asked to watch that room in the last two minutes; try again soon.",
     "No room with that code, or the matchmaking service does not take spectators yet. (Codes last ten minutes; a host on 0.1.38.7 or older gives its room up when the match begins.)",
     "The matchmaking service could not be reached (is the network up?).",
+    "The matchmaking service does not know the friends room yet.",
     "Too many wrong codes from this address; try again in an hour.",
 };
 #define TB_LOBBY_NAMED 11
@@ -2436,7 +2441,8 @@ static void Tb_LobbyOpen(void) {
     Tb_SetMode(TB_LOBBY);
 }
 
-/* New Lobby: a lobby owned by this game, with a code (byCode) or on this PC's port (Host by Address); the rules to
+/* New Lobby: a lobby owned by this game, with a code (byCode; 2: the friends' room, which is joined instead when it
+   is there already) or on this PC's port (Host by Address); the rules to
    begin with are the last ones set on a lobby's page (Tb_LobbyKeepRules). */
 static void Tb_LobbyCreate(s32 byCode) {
     if (!Tb_Vanilla(0)) {
@@ -4455,8 +4461,8 @@ s32 PortTbo_Run(void) {
     sTb = Heap_Alloc(sizeof(TboScreen), 0x20, 0, 2);
     memset(sTb, 0, sizeof(TboScreen));
     sTb->tagMoving=-1;
-    sTb->hubCur = HUB_CREATE;
-    sTb->hubY = Tb_HubRowY(HUB_CREATE);
+    sTb->hubCur = HUB_FRIENDS;
+    sTb->hubY = Tb_HubRowY(HUB_FRIENDS);
     Tb_LoadChoices();
     sTb->tagDelay=0;sTb->tagPreset=(sTb->tagLeft==2&&sTb->tagRight==2)?0:(sTb->tagLeft==5&&sTb->tagRight==5)?1:3;
     if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_FFA_TEST")){sTb->tagFreeForAll=1;sTb->tagPreset=2;sTb->tagSetup=1;sTb->tagLeft=sTb->tagRight=3;}

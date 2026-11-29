@@ -51,6 +51,7 @@ static struct {
     char code[8], name[20]; /* (role 3, a quick match: `code` is the queue's name until the service gives a room) */
     char queue[8];
     char area[8];           /* a quick match: what the player chose to look for ("auto", "any", a region) */
+    int club;               /* role 5: the friends' lobby (Match_Club) */
     int watch;              /* a host that lets spectators in: they are asked for with every poll, and once the other
                                player has come the room is kept for as long as the match is on (Match_Keep) */
     char watchAddr[MATCH_WATCH_ADDRS][64]; /* the spectators' addresses, all together ("seen=" ones too) */
@@ -622,13 +623,27 @@ again:
     if (hosting) {
         if (sM.role == 1 || sM.role == 5) {
             SDL_snprintf(body, sizeof(body), "{\"v\":%d,\"rel\":%d,\"name\":\"%s\",\"addrs\":[%s]%s}", sM.version, PORT_RELEASE, name, addrs,
-                         sM.role == 5 ? ",\"lobby\":true" : "");
+                         sM.role != 5 ? "" : sM.club ? ",\"lobby\":true,\"club\":true" : ",\"lobby\":true");
             if (!http_post("host", body, answer, sizeof(answer))) {
                 set_state(-1, "The matchmaking service could not be reached (is the network up?).");
                 return 0;
             }
             if (STOPPED()) {
                 return 0;
+            }
+            if (sM.role == 5 && sM.club) {
+                char club[8] = "";
+                json_str(answer, "club", club, sizeof(club));
+                if (SDL_strcmp(club, "join") == 0 && json_str(answer, "code", sM.code, sizeof(sM.code))) {
+                    goto join_code; /* the friends' lobby is there: this game joins it */
+                }
+                if (club[0] == '\0' && json_str(answer, "code", sM.code, sizeof(sM.code)) && json_str(answer, "key", key, sizeof(key))) {
+                    /* a service from before the friends' room: it made an ordinary lobby, which nobody would find */
+                    SDL_snprintf(body, sizeof(body), "{\"code\":\"%s\",\"key\":\"%s\"}", sM.code, key);
+                    http_post("leave", body, answer, sizeof(answer));
+                    set_state(-1, "The matchmaking service does not know the friends room yet.");
+                    return 0;
+                }
             }
         }
         if (!json_str(answer, "code", sM.code, sizeof(sM.code)) || !json_str(answer, "key", key, sizeof(key))) {
@@ -831,6 +846,7 @@ again:
         }
         return 0;
     } else {
+    join_code:;
         MatchStatus st;
         /* (`lobby`: this game can be a lobby's member; a code of a lobby is then answered as one) */
         SDL_snprintf(body, sizeof(body), "{\"v\":%d,\"rel\":%d,\"lobby\":1,\"code\":\"%s\",\"name\":\"%s\",\"addrs\":[%s]}", sM.version, PORT_RELEASE, sM.code, name, addrs);
@@ -857,6 +873,9 @@ again:
         SDL_memcpy(sM.st.peerAddr, st.peerAddr, sizeof(st.peerAddr));
         sM.st.peerCount = st.peerCount;
         sM.st.lobby = SDL_strstr(answer, "\"lobby\":true") != NULL; /* (a lobby's code: this game is a member) */
+        if (sM.club) { /* (the lobby learns the code from here: nobody typed it) */
+            SDL_strlcpy(sM.st.code, sM.code, sizeof(sM.st.code));
+        }
         sM.st.state = 3;
         SDL_UnlockMutex(sM.lock);
         json_str(answer, "key", key, sizeof(key));
@@ -1128,6 +1147,10 @@ void Match_Area(const char *area) {
 }
 
 /* A host: whether it lets spectators in (set before Match_Begin). */
+void Match_Club(int on) {
+    sM.club = on != 0;
+}
+
 void Match_Watch(int on) {
     sM.watch = on != 0;
 }

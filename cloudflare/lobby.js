@@ -30,6 +30,8 @@
 //       `watch` and `keep` keeps the room for as long as it asks (every few seconds); a member's poll (its key) gets the
 //       owner's addresses again (the relay address that came later); /v1/relay is the owner's once a member has come.
 //   /v1/leave  {code, key}             -> {}
+//   The friends' room: /v1/host with `lobby: true, club: true` -> {club: "host", code, key, you} when this game makes
+//       it, {club: "join", code} when there is one already (its owner has asked within CLUB_LIVE_SECONDS).
 //   /v1/relay  {code, key}             -> {turn} | {noRelay}   (the host, once someone has joined and the two did not
 //       reach each other directly: a relay login, asked for only then. A game that sends `rel` >= 129 gets none
 //       with its room; an older one does, as before. The one who joined learns the relay address by its poll.)
@@ -117,6 +119,8 @@ const HELD = "-";               // join_key of a room whose host is searching ag
 const REGIONS = ["NA", "SA", "EU", "ME", "AF", "AS", "OC"];
 const MIDDLE_EAST = ["AE", "BH", "CY", "EG", "IL", "IQ", "IR", "JO", "KW", "LB", "OM", "PS", "QA", "SA", "SY", "TR", "YE"];
 const QUEUES = ["S", "T", "D10", "D15", "D20"];
+const CLUB = "CLUB";            // the `queue` of the friends' lobby (not one of QUEUES: quick match never sees it)
+const CLUB_LIVE_SECONDS = 30;   // the friends' lobby takes others while its owner has asked this lately (every 4 s)
 const WATCH_SECONDS = 120;      // a spectator's addresses are handed to the host for this long after it asked
 const WATCHERS_PER_ROOM = 12;   // spectators' requests one room takes in that time (the game takes six at a time)
 const RELAY_PER_DAY_ADDRESS = 10; // relay logins one address may be given in a day
@@ -706,6 +710,17 @@ export default {
                 return reply({ error: "bad request" }, 400);
             }
             await env.DB.prepare("DELETE FROM rooms WHERE made < ?").bind(now - ROOM_SECONDS).run();
+            // The friends' room: one lobby for whoever asks with `club` (same version), no code to pass around. If
+            // there is one, its code (the game then joins it as by code); if not, this game makes it.
+            const club = body.club === true && body.lobby === true;
+            const clubRooms = async () => (await env.DB.prepare("SELECT rowid AS rid, * FROM rooms WHERE queue = ? AND version = ? AND join_key IS NULL AND made >= ? ORDER BY rowid LIMIT ?")
+                .bind(CLUB, body.v, now - CLUB_LIVE_SECONDS, CANDIDATES).all()).results || [];
+            if (club) {
+                const there = (await clubRooms())[0];
+                if (there) {
+                    return reply({ club: "join", code: there.code });
+                }
+            }
             const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM rooms WHERE ip = ?").bind(ip).first();
             if (open && open.n >= ROOMS_PER_ADDRESS) {
                 return reply({ error: "busy" }, 429);
@@ -718,9 +733,18 @@ export default {
                 await env.DB.prepare("DELETE FROM used WHERE slot = 0 AND what LIKE 'ended:%' AND n < ?").bind(now - 2 * 86400).run().catch(() => {});
             }
             const lobby = body.lobby === true;
-            const made = await makeRoom(env, ip, now, body.v, body.name, addrs, null, null, !lobby && !asksLater(body), lobby);
+            const made = await makeRoom(env, ip, now, body.v, body.name, addrs, club ? CLUB : null, null, !lobby && !asksLater(body), lobby);
             if (made && made.noLobbies) {
                 return reply({ error: "no lobbies" }, 501);
+            }
+            if (made && club) {
+                // two who ask in the same moment both make one: the later one gives its own up and joins the first
+                const first = (await clubRooms())[0];
+                if (first && first.code !== made.code) {
+                    await env.DB.prepare("DELETE FROM rooms WHERE code = ?").bind(made.code).run();
+                    return reply({ club: "join", code: first.code });
+                }
+                return reply({ club: "host", ...made });
             }
             return made ? reply(made) : reply({ error: "busy" }, 503);
         }
