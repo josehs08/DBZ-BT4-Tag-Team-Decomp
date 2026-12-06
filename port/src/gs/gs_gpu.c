@@ -795,6 +795,14 @@ static int gpu_init(const char *driver) {
            bar once widescreen drew the HUD narrower and the smaller copies came into use). */
         si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
         si.max_lod = (i & 8) ? 16.0f : 0.0f;
+        /* Anisotropic filtering (the setting "anisotropy": 1 off, 2..16 the most samples): only where a pack's
+           smaller copies are used on 3D geometry with the linear filter (bits 0 and 3), so the ground and walls
+           seen at a grazing angle stay sharp. Never on the nearest samplers: Direct3D 12's anisotropic filter is
+           linear in every direction, and those draws need their blocks. Only the picture changes. */
+        if ((i & 9) == 9 && GsDraw_Anisotropy() > 1) {
+            si.enable_anisotropy = true;
+            si.max_anisotropy = (float)GsDraw_Anisotropy();
+        }
         si.address_mode_u = (i & 2) ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         si.address_mode_v = (i & 4) ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;

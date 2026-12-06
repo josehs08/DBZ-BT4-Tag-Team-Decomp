@@ -27,6 +27,7 @@ extern "C" int GsGl_DirectXVersion(void);
 #include "menu_text.h"
 #include "game_profile.h"
 extern "C" int GsDraw_PerformanceMode(void);
+extern "C" int GsDraw_Anisotropy(void);
 extern "C" int Port_SpecialMoveCameras(int change);
 #include "menu_translation.h"
 #include "online_language.h"
@@ -277,6 +278,30 @@ static const char *f1_text(const char *english) {
         {"Test", "Probar", "Testar"},
         {"Reset", "Restablecer", "Redefinir"},
         {"Internal resolution", "Resolución interna", "Resolução interna"},
+        {"Graphics quality", "Calidad gráfica", "Qualidade gráfica"},
+        {"Low", "Baja", "Baixa"},
+        {"Medium", "Media", "Média"},
+        {"High", "Alta", "Alta"},
+        {"Ultra", "Ultra", "Ultra"},
+        {"Custom", "Personalizada", "Personalizada"},
+        {"Sets resolution, smooth motion, the texture pack, anisotropic filtering and the stage blur at once.\n"
+         "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x. Ultra: 4x.\n"
+         "Only the picture changes: online play is the same for everyone.",
+         "Ajusta de una vez la resolución, el movimiento fluido, el paquete de texturas, el filtrado anisotrópico y el desenfoque del escenario.\n"
+         "Baja: 1x, 30 imágenes por segundo, sin paquete. Media: 2x. Alta: 3x. Ultra: 4x.\n"
+         "Solo cambia la imagen: el juego en línea es igual para todos.",
+         "Ajusta de uma vez a resolução, o movimento suave, o pacote de texturas, a filtragem anisotrópica e o desfoque do cenário.\n"
+         "Baixa: 1x, 30 quadros por segundo, sem pacote. Média: 2x. Alta: 3x. Ultra: 4x.\n"
+         "Só a imagem muda: o jogo online é igual para todos."},
+        {"Anisotropic filtering", "Filtrado anisotrópico", "Filtragem anisotrópica"},
+        {"Off", "Desactivado", "Desativado"},
+        {"Keeps the texture pack's ground and walls sharp when seen at an angle.\n"
+         "Takes effect after restarting the game. Not in performance mode.",
+         "Mantiene nítidos el suelo y las paredes del paquete de texturas vistos en ángulo.\n"
+         "Se aplica al reiniciar el juego. No en el modo rendimiento.",
+         "Mantém nítidos o chão e as paredes do pacote de texturas vistos em ângulo.\n"
+         "Aplica-se ao reiniciar o jogo. Não no modo desempenho."},
+        {"Restart the game to apply the new filtering.", "Reinicia el juego para aplicar el nuevo filtrado.", "Reinicie o jogo para aplicar a nova filtragem."},
         {"Aspect ratio", "Relación de aspecto", "Proporção da tela"},
         {"2D filtering", "Filtro 2D", "Filtro 2D"},
         {"Sharp (console)", "Nítido (consola)", "Nítido (console)"},
@@ -1824,6 +1849,39 @@ static void video_tab(PortVideo &v) {
         ImGui::TextWrapped("%s", f1_text("Performance mode: 1x resolution, reduced post-processing and no HD texture pack. Your other renderers keep their saved quality settings."));
         ImGui::Separator();
     }
+    {   // Quality presets: one choice for the settings that cost the most. Only the picture changes (never the fight).
+        static const struct { const char *name; int scale, interp, texPack, aniso, sharpBlur; } presets[] = {
+            {"Low", 1, 0, 0, 1, 0}, {"Medium", 2, 1, 1, 4, 1}, {"High", 3, 1, 1, 8, 1}, {"Ultra", 4, 1, 1, 16, 1}};
+        const int count = IM_ARRAYSIZE(presets), aniso = Port_Setting("anisotropy", 16);
+        int current = -1;
+        for (int i = 0; i < count && current < 0; i++) {
+            const bool pack = v.texPackCount == 0 || (v.texPack != 0) == (presets[i].texPack != 0);
+            const bool motion = presets[i].interp == 0 ? gsInterp == 0 : gsInterp != 0;
+            if (v.scale == presets[i].scale && pack && motion && aniso == presets[i].aniso && v.sharpBlur == presets[i].sharpBlur) current = i;
+        }
+        ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0);
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::BeginCombo(f1_text("Graphics quality"), f1_text(current < 0 ? "Custom" : presets[current].name))) {
+            for (int i = 0; i < count; i++) {
+                if (ImGui::Selectable(f1_text(presets[i].name), i == current)) {
+                    v.scale = presets[i].scale;
+                    v.texPack = presets[i].texPack;
+                    v.sharpBlur = presets[i].sharpBlur;
+                    // (a chosen 120 or 240 stays: the preset only asks for in-between pictures or none)
+                    if (presets[i].interp == 0 || gsInterp <= 0) gsInterp = presets[i].interp;
+                    Port_SettingSave("interp", gsInterp);
+                    Port_SettingSave("anisotropy", presets[i].aniso);
+                    Port_SettingsWrite();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", f1_text("Sets resolution, smooth motion, the texture pack, anisotropic filtering and the stage blur at once.\n"
+                              "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x. Ultra: 4x.\n"
+                              "Only the picture changes: online play is the same for everyone."));
+        ImGui::Separator();
+    }
     static const struct { const char *name; int milli; } aspects[] = {{"4:3 (original)", 1333}, {"16:10", 1600}, {"16:9", 1778}, {"21:9", 2389}, {"32:9", 3556}};
     char label[64];
     int best = 0, count = 0;
@@ -1994,6 +2052,34 @@ static void video_tab(PortVideo &v) {
         ImGui::Checkbox(f1_text("Texture pack (none found)"), &off);
         ImGui::EndDisabled();
         ImGui::SetItemTooltip(f1_text("Put a ZIP pack or PNG/DDS files (PCSX2 naming) into the \"textures\" folder next to the game."));
+    }
+    {   // Anisotropic filtering (gs_gpu.c, gs_gl.c): the samplers are made at start, so it applies after a restart.
+        static const int levels[] = {1, 2, 4, 8, 16};
+        const int saved = Port_Setting("anisotropy", 16);
+        int at = 0;
+        for (int i = 0; i < IM_ARRAYSIZE(levels); i++) { if (levels[i] <= saved) at = i; }
+        char shown[32];
+        if (levels[at] == 1) snprintf(shown, sizeof(shown), "%s", f1_text("Off"));
+        else snprintf(shown, sizeof(shown), "%dx", levels[at]);
+        ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0);
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::BeginCombo(f1_text("Anisotropic filtering"), shown)) {
+            for (int i = 0; i < IM_ARRAYSIZE(levels); i++) {
+                if (levels[i] == 1) snprintf(shown, sizeof(shown), "%s", f1_text("Off"));
+                else snprintf(shown, sizeof(shown), "%dx", levels[i]);
+                if (ImGui::Selectable(shown, i == at)) {
+                    Port_SettingSave("anisotropy", levels[i]);
+                    Port_SettingsWrite();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", f1_text("Keeps the texture pack's ground and walls sharp when seen at an angle.\n"
+                              "Takes effect after restarting the game. Not in performance mode."));
+        if (!GsDraw_PerformanceMode() && levels[at] != GsDraw_Anisotropy()) {
+            ImGui::TextDisabled("%s", f1_text("Restart the game to apply the new filtering."));
+        }
     }
 }
 

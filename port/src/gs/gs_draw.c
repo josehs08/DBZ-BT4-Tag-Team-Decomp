@@ -166,6 +166,19 @@ int gsTexCount;
 unsigned gsFxOff;
 static int sPerformanceMode;
 int GsDraw_PerformanceMode(void) { return sPerformanceMode; }
+/* Anisotropic filtering of a texture pack's textures on 3D geometry (gs_gpu.c, gs_gl.c): 1 off, else 2, 4, 8 or 16
+   samples. BT3_ANISO wins over the setting "anisotropy" (default 16). Read once: the samplers are made when the
+   renderer starts, so a change takes effect at the next start. Off in performance mode. Only the picture changes. */
+int GsDraw_Anisotropy(void) {
+    static int value;
+    if (value == 0) {
+        const char *env = getenv("BT3_ANISO");
+        int n = env != NULL ? atoi(env) : Port_Setting("anisotropy", 16), level = 1;
+        while (level < 16 && level * 2 <= n) level *= 2;
+        value = sPerformanceMode ? 1 : level;
+    }
+    return value;
+}
 int gsGlowPercent = GLOW_DEFAULT;
 int gsGlarePercent = GLOW_DEFAULT;
 int gsSharpBlur = 1; /* the setting "Sharp stage blur" (sharp_blur): see draw_state */
