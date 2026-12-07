@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 #include "hd_models.h"
 #include "gs_internal.h"
+#include "gs_texpack.h"
 #define XXH_INLINE_ALL
 #include "../../third_party/xxhash/xxhash.h"
 #define CGLTF_IMPLEMENTATION
@@ -399,10 +400,53 @@ static int sKeptCount, sKeptCap;
 static Image sImages[512];
 static int sImageCount;
 static char sStatus[256];
+/* the texture export (bit 2): every texture drawn in the frame, as a pack would name it, the GS's alpha kept */
+typedef struct PackTex { char name[64]; unsigned char *png; size_t size; } PackTex;
+static PackTex *sPackTex;
+static int sPackTexCount, sPackTexCap;
+static uint64_t sPackSeen[4096];
 
-void HdModels_RequestExport(int what) { sExport = what & 3; sExportFrames = 0; sStatus[0] = '\0'; }
+void HdModels_RequestExport(int what) { sExport = what & 7; sExportFrames = 0; sStatus[0] = '\0'; memset(sPackSeen, 0, sizeof(sPackSeen)); }
 const char *HdModels_ExportStatus(void) { return sStatus; }
 int HdModels_Capturing(void) { return sExport != 0; }
+
+void HdModels_CaptureTexture(uint64_t tex0) {
+    uint32_t tbp = (uint32_t)(tex0 & 0x3FFF), tbw = (uint32_t)((tex0 >> 14) & 0x3F), psm = (uint32_t)((tex0 >> 20) & 0x3F);
+    uint32_t tw = 1u << ((tex0 >> 26) & 15), th = 1u << ((tex0 >> 30) & 15), tcc = (uint32_t)((tex0 >> 34) & 1);
+    uint32_t cbp = (uint32_t)((tex0 >> 37) & 0x3FFF), cpsm = (uint32_t)((tex0 >> 51) & 15), x, y, i, lut[256];
+    uint32_t slot = (uint32_t)(XXH3_64bits(&tex0, 8) & 4095);
+    char name[64];
+    unsigned char *rgba;
+    int k, bits = psm == 0x13 ? 8 : psm == 0x14 ? 4 : 32;
+    if (!(sExport & 4) || tw > 1024 || th > 1024) return;
+    if (sPackSeen[slot] == tex0 + 1) return; /* (seen this frame: most draws reuse the texture before them) */
+    sPackSeen[slot] = tex0 + 1;
+    if (!TexPack_Name(tbp, tbw, psm, tw, th, tcc, cbp, cpsm, name, sizeof(name))) return;
+    for (k = 0; k < sPackTexCount; k++) if (strcmp(sPackTex[k].name, name) == 0) return;
+    if (bits <= 8) {
+        for (i = 0; i < (bits == 8 ? 256u : 16u); i++) {
+            if (bits == 8) { uint32_t n = (i & 0xE7) | ((i & 8) << 1) | ((i & 0x10) >> 1); lut[i] = Gs_VramRead(cbp, 1, cpsm, n & 15, n >> 4); }
+            else lut[i] = Gs_VramRead(cbp, 1, cpsm, i & 7, i >> 3);
+        }
+    }
+    rgba = malloc((size_t)tw * th * 4);
+    if (rgba == NULL) return;
+    for (y = 0; y < th; y++) {
+        for (x = 0; x < tw; x++) {
+            uint32_t c = Gs_VramRead(tbp, tbw ? tbw : 1, psm, x, y);
+            c = bits <= 8 ? lut[c & (bits == 8 ? 255 : 15)] : c; /* (a pack keeps the GS's own alpha: 0x80 opaque) */
+            memcpy(&rgba[((size_t)y * tw + x) * 4], &c, 4);
+        }
+    }
+    if (sPackTexCount == sPackTexCap) {
+        sPackTexCap = sPackTexCap ? sPackTexCap * 2 : 256;
+        sPackTex = realloc(sPackTex, (size_t)sPackTexCap * sizeof(PackTex));
+    }
+    SDL_snprintf(sPackTex[sPackTexCount].name, sizeof(sPackTex[0].name), "%s", name);
+    sPackTex[sPackTexCount].png = tdefl_write_image_to_png_file_in_memory(rgba, (int)tw, (int)th, 4, &sPackTex[sPackTexCount].size);
+    free(rgba);
+    if (sPackTex[sPackTexCount].png != NULL) sPackTexCount++;
+}
 
 /* The texture a batch is drawn with, as the game's GS memory holds it now, to RGBA (alpha 0x80 = opaque made 255). */
 static int image_for(uint64_t tex0) {
@@ -674,6 +718,19 @@ static void export_write(void) {
     SDL_CreateDirectory(folder);
     if (sExport & 1) { SDL_snprintf(stem, sizeof(stem), "bt4_fighters_%06u", gGsFrame); a = write_group(folder, stem, 0); }
     if (sExport & 2) { SDL_snprintf(stem, sizeof(stem), "bt4_stage_%06u", gGsFrame); b = write_group(folder, stem, 1); }
+    if (sExport & 4) {
+        char dir[1200], path[1300];
+        FILE *f;
+        SDL_snprintf(dir, sizeof(dir), "%s/textures_%06u", folder, gGsFrame);
+        SDL_CreateDirectory(dir);
+        for (i = 0; i < sPackTexCount; i++) {
+            SDL_snprintf(path, sizeof(path), "%s/%s.png", dir, sPackTex[i].name);
+            if ((f = fopen(path, "wb")) != NULL) { fwrite(sPackTex[i].png, 1, sPackTex[i].size, f); fclose(f); }
+            mz_free(sPackTex[i].png);
+        }
+        SDL_snprintf(sStatus, sizeof(sStatus), "%d textures -> %s", sPackTexCount, dir);
+        sPackTexCount = 0;
+    } else
     SDL_snprintf(sStatus, sizeof(sStatus), "%d + %d pieces -> %s", a > 0 ? a : 0, b > 0 ? b : 0, folder);
     fprintf(stderr, "bt4 hd: export: %s\n", sStatus);
     for (i = 0; i < sKeptCount; i++) free(sKept[i].verts);
@@ -689,7 +746,7 @@ void HdModels_FrameEnd(void) {
     if (sExport) {
         /* The first frame with something kept is written. A frame that drew nothing (a menu, the settings window
            over a paused fight) keeps the export pending for a while. */
-        if (sKeptCount > 0) { export_write(); sExport = 0; }
+        if (sKeptCount > 0 || sPackTexCount > 0) { export_write(); sExport = 0; }
         else if (++sExportFrames > 600) { SDL_snprintf(sStatus, sizeof(sStatus), "nothing was drawn"); sExport = 0; }
     }
 }

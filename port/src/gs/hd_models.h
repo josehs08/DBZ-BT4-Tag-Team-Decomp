@@ -32,6 +32,7 @@ int HdModels_KindOfLayer(int layer);
 const HdPiece *HdModels_Find(int kind, const float *verts, uint32_t count);
 void HdModels_Capture(int kind, int layer, const float *verts, uint32_t count, const float *consts, uint64_t tex0);
 int HdModels_Capturing(void);
+void HdModels_CaptureTexture(uint64_t tex0); /* every texture a draw asks for (gs_draw.c texture_get), for the texture export */
 void HdModels_FrameEnd(void); /* writes a pending export, counts what was replaced */
 
 /* Settings window (ui.cpp). */
@@ -43,7 +44,7 @@ int HdModels_Pieces(void);           /* replacement pieces loaded */
 int HdModels_Files(void);            /* .glb / .gltf files read */
 unsigned HdModels_ReplacedLastFrame(void);
 void HdModels_Reload(void);          /* read the folder again (after files were changed) */
-void HdModels_RequestExport(int what); /* bit 0: fighters and objects, bit 1: the stage */
+void HdModels_RequestExport(int what); /* bit 0: fighters and objects, bit 1: the stage, bit 2: textures (pack names) */
 const char *HdModels_ExportStatus(void); /* "" or what the last export did */
 const char *HdModels_Folder(void);   /* where replacements are read from */
 #endif

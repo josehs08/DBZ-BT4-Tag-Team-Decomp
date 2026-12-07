@@ -1031,6 +1031,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     int selectedFont = 0;
     uint64_t hdKey = 0;
 
+    if (HdModels_Capturing()) HdModels_CaptureTexture(t0); /* (the texture export: menus, HUD and effects for a pack) */
     if (tw > 1024) { tw = 1024; }
     if (th > 1024) { th = 1024; }
     rw = tw; rh = th;

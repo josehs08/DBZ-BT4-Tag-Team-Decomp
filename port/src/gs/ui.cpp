@@ -41,6 +41,7 @@ extern "C" int Port_SpecialMoveCameras(int change);
 extern "C" {
 #include "hd_models.h"
 }
+#include "mods.h"
 #include "update_notes.h"
 
 static int sMeter = -1; // the meter (frame rate, connection): -1 not read yet
@@ -290,17 +291,31 @@ static const char *f1_text(const char *english) {
         {"Ultra", "Ultra", "Ultra"},
         {"Custom", "Personalizada", "Personalizada"},
         {"Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
-         "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x. Ultra: 4x.\n"
+         "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x and HD lighting. Ultra: 4x.\n"
          "Only the picture changes: online play is the same for everyone.",
          "Ajusta de una vez la resolución, el movimiento fluido, el paquete de texturas, el filtrado anisotrópico, la nitidez y el desenfoque del escenario.\n"
-         "Baja: 1x, 30 imágenes por segundo, sin paquete. Media: 2x. Alta: 3x. Ultra: 4x.\n"
+         "Baja: 1x, 30 imágenes por segundo, sin paquete. Media: 2x. Alta: 3x e iluminación HD. Ultra: 4x.\n"
          "Solo cambia la imagen: el juego en línea es igual para todos.",
          "Ajusta de uma vez a resolução, o movimento suave, o pacote de texturas, a filtragem anisotrópica, a nitidez e o desfoque do cenário.\n"
-         "Baixa: 1x, 30 quadros por segundo, sem pacote. Média: 2x. Alta: 3x. Ultra: 4x.\n"
+         "Baixa: 1x, 30 quadros por segundo, sem pacote. Média: 2x. Alta: 3x e iluminação HD. Ultra: 4x.\n"
          "Só a imagem muda: o jogo online é igual para todos."},
         {"Anisotropic filtering", "Filtrado anisotrópico", "Filtragem anisotrópica"},
         {"Sharpness", "Nitidez", "Nitidez"},
         {"HD models", "Modelos HD", "Modelos HD"},
+        {"HD lighting", "Iluminación HD", "Iluminação HD"},
+        {"Export this picture's textures (PNG, pack names)", "Exportar las texturas de esta imagen (PNG, nombres de paquete)", "Exportar as texturas desta imagem (PNG, nomes de pacote)"},
+        {"Every texture of the next picture (menus, HUD, effects, models) as a PNG with the name a texture pack\n"
+         "needs. Redraw it larger, keep the name, and put it in the folder textures next to the game.",
+         "Cada textura de la próxima imagen (menús, HUD, efectos, modelos) como PNG con el nombre que necesita un paquete\n"
+         "de texturas. Redibújala más grande, conserva el nombre y ponla en la carpeta textures junto al juego.",
+         "Cada textura da próxima imagem (menus, HUD, efeitos, modelos) como PNG com o nome que um pacote de texturas\n"
+         "precisa. Redesenhe maior, mantenha o nome e coloque na pasta textures ao lado do jogo."},
+        {"Anime shading, rim light, vivid colours, ambient shadows and glowing energy in fights, without the Modern look mod.\n"
+         "A mod with its own look keeps it. Ambient shadows, vivid colours and energy light need Vulkan, DirectX 12 or a Mac.",
+         "Sombreado anime, luz de contorno, colores vivos, sombras ambientales y energía brillante en combate, sin el mod Modern look.\n"
+         "Un mod con su propio aspecto lo mantiene. Las sombras ambientales, los colores vivos y la luz de energía necesitan Vulkan, DirectX 12 o un Mac.",
+         "Sombreamento anime, luz de contorno, cores vivas, sombras ambientes e energia brilhante em combate, sem o mod Modern look.\n"
+         "Um mod com aparência própria a mantém. Sombras ambientes, cores vivas e luz de energia precisam de Vulkan, DirectX 12 ou Mac."},
         {"Use HD models (%d pieces from %d files)", "Usar modelos HD (%d piezas de %d archivos)", "Usar modelos HD (%d peças de %d arquivos)"},
         {"Use HD models (none found)", "Usar modelos HD (no se encontró ninguno)", "Usar modelos HD (nenhum encontrado)"},
         {"Read the folder again", "Volver a leer la carpeta", "Ler a pasta novamente"},
@@ -1883,15 +1898,15 @@ static void video_tab(PortVideo &v) {
         ImGui::Separator();
     }
     {   // Quality presets: one choice for the settings that cost the most. Only the picture changes (never the fight).
-        static const struct { const char *name; int scale, interp, texPack, aniso, sharpBlur, sharpen; } presets[] = {
-            {"Low", 1, 0, 0, 1, 0, 0}, {"Medium", 2, 1, 1, 4, 1, 20}, {"High", 3, 1, 1, 8, 1, 35}, {"Ultra", 4, 1, 1, 16, 1, 50}};
+        static const struct { const char *name; int scale, interp, texPack, aniso, sharpBlur, sharpen, lighting; } presets[] = {
+            {"Low", 1, 0, 0, 1, 0, 0, 0}, {"Medium", 2, 1, 1, 4, 1, 20, 0}, {"High", 3, 1, 1, 8, 1, 35, 70}, {"Ultra", 4, 1, 1, 16, 1, 50, 100}};
         const int count = IM_ARRAYSIZE(presets), aniso = Port_Setting("anisotropy", 16);
         int current = -1;
         for (int i = 0; i < count && current < 0; i++) {
             const bool pack = v.texPackCount == 0 || (v.texPack != 0) == (presets[i].texPack != 0);
             const bool motion = presets[i].interp == 0 ? gsInterp == 0 : gsInterp != 0;
             if (v.scale == presets[i].scale && pack && motion && aniso == presets[i].aniso && v.sharpBlur == presets[i].sharpBlur &&
-                GsDraw_Sharpen() == presets[i].sharpen) current = i;
+                GsDraw_Sharpen() == presets[i].sharpen && Mods_HdLighting() == presets[i].lighting) current = i;
         }
         ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0);
         ImGui::SetNextItemWidth(U(416.0f));
@@ -1907,6 +1922,8 @@ static void video_tab(PortVideo &v) {
                     Port_SettingSave("anisotropy", presets[i].aniso);
                     gsSharpen = presets[i].sharpen;
                     Port_SettingSave("sharpen", gsSharpen);
+                    Mods_SetHdLighting(presets[i].lighting);
+                    Port_SettingSave("hd_lighting", presets[i].lighting);
                     Port_SettingsWrite();
                 }
             }
@@ -1914,7 +1931,7 @@ static void video_tab(PortVideo &v) {
         }
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("%s", f1_text("Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
-                              "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x. Ultra: 4x.\n"
+                              "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x and HD lighting. Ultra: 4x.\n"
                               "Only the picture changes: online play is the same for everyone."));
         ImGui::Separator();
     }
@@ -2117,6 +2134,14 @@ static void video_tab(PortVideo &v) {
             ImGui::TextDisabled("%s", f1_text("Restart the game to apply the new filtering."));
         }
     }
+    {   // HD lighting (mods.c Mods_HdLighting): the Modern look without the mod
+        int pct = Mods_HdLighting();
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::SliderInt(f1_text("HD lighting"), &pct, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) Mods_SetHdLighting(pct);
+        if (ImGui::IsItemDeactivatedAfterEdit()) { Port_SettingSave("hd_lighting", Mods_HdLighting()); Port_SettingsWrite(); }
+        ImGui::SetItemTooltip("%s", f1_text("Anime shading, rim light, vivid colours, ambient shadows and glowing energy in fights, without the Modern look mod.\n"
+                              "A mod with its own look keeps it. Ambient shadows, vivid colours and energy light need Vulkan, DirectX 12 or a Mac."));
+    }
     {   // HD models (hd_models.c): replacement pieces and the glTF export for artists
         ImGui::Spacing();
         ImGui::SeparatorText(f1_text("HD models"));
@@ -2136,6 +2161,9 @@ static void video_tab(PortVideo &v) {
                               "Open them in Blender, edit, export as .glb next to the .bt4 file and put both in hd/models."));
         ImGui::SameLine();
         if (ImGui::Button(f1_text("Export the stage (.glb)"))) HdModels_RequestExport(2);
+        if (ImGui::Button(f1_text("Export this picture's textures (PNG, pack names)"))) HdModels_RequestExport(4);
+        ImGui::SetItemTooltip("%s", f1_text("Every texture of the next picture (menus, HUD, effects, models) as a PNG with the name a texture pack\n"
+                              "needs. Redraw it larger, keep the name, and put it in the folder textures next to the game."));
         if (HdModels_Capturing()) ImGui::TextDisabled("%s", f1_text("Waiting for the next picture of the fight..."));
         else if (HdModels_ExportStatus()[0]) ImGui::TextWrapped("%s", HdModels_ExportStatus());
     }
