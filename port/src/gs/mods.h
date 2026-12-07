@@ -121,6 +121,8 @@ typedef struct ModsLook {
     unsigned rim_color;
 } ModsLook;
 const ModsLook *Mods_Look(void);
+int Mods_HdLighting(void);        /* 0..100: the Modern look without the mod (setting "hd_lighting") */
+void Mods_SetHdLighting(int pct);
 
 /* Pictures a script asked for (bt3.image): the file of image `id`, and a number that changes when the list is made
    again (a reload), for the render thread's textures. NULL = no such image. */

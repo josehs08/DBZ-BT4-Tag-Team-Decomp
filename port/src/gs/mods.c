@@ -333,7 +333,29 @@ int Mods_HudHidden(void) { return sHide; }
 /* bt3.look: built during a blank's scripts like the shapes, the last blank's kept for the renderer (game's thread) */
 static const ModsLook kLookNone = {0, 0, 0, 0, 0, 0, 0xFFECD6FFu};
 static ModsLook sLookBuild = {0, 0, 0, 0, 0, 0, 0xFFECD6FFu}, sLook = {0, 0, 0, 0, 0, 0, 0xFFECD6FFu};
-const ModsLook *Mods_Look(void) { return &sLook; }
+/* HD lighting (PC setting "hd_lighting", 0..100 percent; BT3_HD_LIGHTING wins): the look of the stock Modern look
+   mod (anime shading, rim light, vivid colours, ambient shadows, brighter energy and its light) without the mod, at
+   that strength, in fights. A script mod that asks for a look of its own keeps it. Only the picture changes. */
+extern int gPortMenuMode;
+extern int Port_Setting(const char *name, int def);
+static int sHdLighting = -1;
+int Mods_HdLighting(void) {
+    if (sHdLighting < 0) {
+        const char *e = getenv("BT3_HD_LIGHTING");
+        sHdLighting = e != NULL ? atoi(e) : Port_Setting("hd_lighting", 0);
+        sHdLighting = sHdLighting < 0 ? 0 : sHdLighting > 100 ? 100 : sHdLighting;
+    }
+    return sHdLighting;
+}
+void Mods_SetHdLighting(int pct) { sHdLighting = pct < 0 ? 0 : pct > 100 ? 100 : pct; }
+const ModsLook *Mods_Look(void) {
+    static ModsLook profile;
+    int k = Mods_HdLighting();
+    if (k <= 0 || gPortMenuMode || memcmp(&sLook, &kLookNone, sizeof(sLook)) != 0) return &sLook;
+    profile.shading = k; profile.rim = k; profile.vivid = k; profile.ambient = k; profile.energy = k;
+    profile.energy_light = k / 2; profile.rim_color = 0xFFECD6FFu; /* (the Modern look mod's defaults, scaled) */
+    return &profile;
+}
 unsigned Mods_ImageGen(void) { return sImgGen; }
 
 const char *Mods_ImagePath(int id, char *out, int size) {
