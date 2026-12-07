@@ -11,6 +11,7 @@ For installation, updates and language selection, start with the
 | [Native platforms](port/native_platforms.md) | Windows, Linux and Apple Silicon installation and requirements |
 | [Custom music](port/adding_songs.md) | Supported formats, track names and importing |
 | [Texture packs](port/texture_packs.md) | ZIP packs, PNG/DDS files and renderer settings |
+| [HD graphics](port/hd_graphics.md) | Quality presets, HD lighting, HD models and texture export |
 | [Menu fonts](port/menu_font.md) | Font configuration and text rendering |
 | [Translations](port/translations.md) | Text catalogs and translation loading |
 

@@ -1,0 +1,79 @@
+# HD graphics pack
+
+Everything on this page is optional and local. It changes only how this computer
+draws the game: fighters, stages, lighting and textures. Battle logic, the disc
+files and the network version stay the same, so players with HD graphics and
+players with the original graphics can still fight online.
+
+## Quality settings
+
+**F1 > Video > Graphics quality** applies a preset (Low, Medium, High, Ultra).
+Each preset sets internal resolution, frame interpolation, texture packs,
+anisotropic filtering, sharpening and HD lighting together. The individual
+settings below it can still be changed afterwards.
+
+| Setting | Saved as | Override | Notes |
+| --- | --- | --- | --- |
+| Anisotropic filtering | `anisotropy` (1-16) | `BT3_ANISO` | Applies after a restart. Off in the performance renderer. |
+| Sharpness | `sharpen` (0-100) | `BT3_SHARPEN` | Contrast-adaptive sharpening on the fight picture. |
+| HD lighting | `hd_lighting` (0-100) | `BT3_HD_LIGHTING` | Native shading, rim light and colour. A mod's own look wins. Battles only, not menus. |
+| HD models | `hd_models` (on/off) | `BT3_HD` | Uses the files in `hd/models`. |
+
+## HD models
+
+The game builds every fighter and stage piece from small meshes. Each piece is
+identified by a hash of its original vertices. A replacement file names the
+piece it replaces, and the renderer draws the new mesh in its place with the
+original animation, so a model can have more polygons and better shapes while
+the game still moves it.
+
+### 1. Export the original pieces
+
+1. Start a battle with the fighter or stage you want to improve.
+2. Pause on a good frame and open **F1 > Video > HD models**.
+3. Press **Export the fighters**, **Export the stage** or **Export this picture's textures**.
+
+Files are written to `hd/export` next to the program (`BT3_HD_DUMP` picks another
+folder):
+
+- `bt4_fighters_<frame>.glb` and `bt4_fighters_<frame>.bt4`
+- `bt4_stage_<frame>.glb` and `bt4_stage_<frame>.bt4`
+- `textures_<frame>/<name>.png`
+
+The `.glb` holds one node per piece, posed as on screen, with its texture
+embedded. The `.bt4` file beside it stores the pose of each piece. Keep both.
+
+### 2. Edit in Blender (or any glTF editor)
+
+- Import the `.glb` (File > Import > glTF 2.0).
+- Edit or remodel each piece in place. Do not move it away from its pose.
+- **Keep every node's name** (`bt4_<kind>_<hash>`). The name is how the game
+  finds the piece. Delete nodes you did not change.
+- Keep the second UV map (`TEXCOORD_1`): its U value is the bone weight of each
+  vertex for two-bone skinning. New vertices should copy the weight of the
+  nearest original vertex.
+- Keep the first UV map in the texture's layout, or paint a new texture.
+- Export as glTF 2.0 (`.glb`), with UVs and normals.
+
+### 3. Install
+
+Copy the edited `.glb` and its `.bt4` file into `hd/models` next to the program
+(subfolders are fine; `BT3_HD_MODELS` picks another folder). In the game press
+**Read the folder again** in **F1 > Video > HD models**. The counters show how many files and
+pieces loaded and how many were drawn last frame. **Tint replaced pieces green**
+shows which parts of the picture come from your files.
+
+## HD textures, menus and HUD
+
+**Export this picture's textures** saves every texture used in the current picture with the
+file name a texture pack uses. Menus, the HUD, portraits and effects are
+textures too. Redraw an image at a higher resolution (2x, 4x...) with the same
+name and put it in `textures` (see [texture packs](texture_packs.md)). Alpha is
+saved as the console stores it (0-128 is fully transparent to fully opaque).
+
+## Limits
+
+- Real shadow maps are not implemented: stage geometry reaches the renderer in
+  screen space, without the world positions a shadow map needs.
+- Menus are not redrawn natively. They improve through textures only.
+- A replacement piece must keep the same skinning: two bones per piece.
