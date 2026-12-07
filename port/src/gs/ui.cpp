@@ -38,6 +38,9 @@ extern "C" int Port_SpecialMoveCameras(int change);
 #include "voice.h"
 #include "net_lobby.h"
 #include "net_update.h"
+extern "C" {
+#include "hd_models.h"
+}
 #include "update_notes.h"
 
 static int sMeter = -1; // the meter (frame rate, connection): -1 not read yet
@@ -297,6 +300,27 @@ static const char *f1_text(const char *english) {
          "Só a imagem muda: o jogo online é igual para todos."},
         {"Anisotropic filtering", "Filtrado anisotrópico", "Filtragem anisotrópica"},
         {"Sharpness", "Nitidez", "Nitidez"},
+        {"HD models", "Modelos HD", "Modelos HD"},
+        {"Use HD models (%d pieces from %d files)", "Usar modelos HD (%d piezas de %d archivos)", "Usar modelos HD (%d peças de %d arquivos)"},
+        {"Use HD models (none found)", "Usar modelos HD (no se encontró ninguno)", "Usar modelos HD (nenhum encontrado)"},
+        {"Read the folder again", "Volver a leer la carpeta", "Ler a pasta novamente"},
+        {"Tint replaced pieces green", "Teñir de verde las piezas sustituidas", "Tingir de verde as peças substituídas"},
+        {"Export the fighters (.glb)", "Exportar los personajes (.glb)", "Exportar os personagens (.glb)"},
+        {"Export the stage (.glb)", "Exportar el escenario (.glb)", "Exportar o cenário (.glb)"},
+        {"Waiting for the next picture of the fight...", "Esperando la próxima imagen del combate...", "Esperando a próxima imagem do combate..."},
+        {"Pieces replaced in the last picture: %u", "Piezas sustituidas en la última imagen: %u", "Peças substituídas na última imagem: %u"},
+        {"Replacement models from the folder hd/models next to the game (glTF .glb with its .bt4 file).\n"
+         "Only the picture changes: online play is the same for everyone.",
+         "Modelos de sustitución de la carpeta hd/models junto al juego (glTF .glb con su archivo .bt4).\n"
+         "Solo cambia la imagen: el juego en línea es igual para todos.",
+         "Modelos de substituição da pasta hd/models ao lado do jogo (glTF .glb com seu arquivo .bt4).\n"
+         "Só a imagem muda: o jogo online é igual para todos."},
+        {"Writes the models of the next picture of the fight, posed, with their textures, to hd/export.\n"
+         "Open them in Blender, edit, export as .glb next to the .bt4 file and put both in hd/models.",
+         "Guarda los modelos de la próxima imagen del combate, en su pose y con texturas, en hd/export.\n"
+         "Ábrelos en Blender, edítalos, expórtalos como .glb junto al archivo .bt4 y pon ambos en hd/models.",
+         "Grava os modelos da próxima imagem do combate, na pose e com texturas, em hd/export.\n"
+         "Abra no Blender, edite, exporte como .glb junto ao arquivo .bt4 e coloque ambos em hd/models."},
         {"Sharpens the fight's picture without touching the HUD (contrast-adaptive, like AMD CAS).\n"
          "0 keeps it as it is. Vulkan, DirectX 12 and Mac only.",
          "Afila la imagen del combate sin tocar el HUD (adaptativo al contraste, como AMD CAS).\n"
@@ -2092,6 +2116,28 @@ static void video_tab(PortVideo &v) {
         if (!GsDraw_PerformanceMode() && levels[at] != GsDraw_Anisotropy()) {
             ImGui::TextDisabled("%s", f1_text("Restart the game to apply the new filtering."));
         }
+    }
+    {   // HD models (hd_models.c): replacement pieces and the glTF export for artists
+        ImGui::Spacing();
+        ImGui::SeparatorText(f1_text("HD models"));
+        char hdLabel[160];
+        bool on = HdModels_Enabled() != 0, tint = HdModels_Debug() != 0;
+        if (HdModels_Pieces() > 0) snprintf(hdLabel, sizeof(hdLabel), f1_text("Use HD models (%d pieces from %d files)"), HdModels_Pieces(), HdModels_Files());
+        else snprintf(hdLabel, sizeof(hdLabel), "%s", f1_text("Use HD models (none found)"));
+        if (ImGui::Checkbox(hdLabel, &on)) HdModels_SetEnabled(on);
+        ImGui::SetItemTooltip("%s", f1_text("Replacement models from the folder hd/models next to the game (glTF .glb with its .bt4 file).\n"
+                              "Only the picture changes: online play is the same for everyone."));
+        if (ImGui::Button(f1_text("Read the folder again"))) HdModels_Reload();
+        ImGui::SameLine();
+        if (ImGui::Checkbox(f1_text("Tint replaced pieces green"), &tint)) HdModels_SetDebug(tint);
+        if (HdModels_Pieces() > 0) ImGui::TextDisabled(f1_text("Pieces replaced in the last picture: %u"), HdModels_ReplacedLastFrame());
+        if (ImGui::Button(f1_text("Export the fighters (.glb)"))) HdModels_RequestExport(1);
+        ImGui::SetItemTooltip("%s", f1_text("Writes the models of the next picture of the fight, posed, with their textures, to hd/export.\n"
+                              "Open them in Blender, edit, export as .glb next to the .bt4 file and put both in hd/models."));
+        ImGui::SameLine();
+        if (ImGui::Button(f1_text("Export the stage (.glb)"))) HdModels_RequestExport(2);
+        if (HdModels_Capturing()) ImGui::TextDisabled("%s", f1_text("Waiting for the next picture of the fight..."));
+        else if (HdModels_ExportStatus()[0]) ImGui::TextWrapped("%s", HdModels_ExportStatus());
     }
     {   // Sharpening (gs_draw.c GsDraw_Sharpen, shaders/grade.frag): applies at once
         int pct = GsDraw_Sharpen();

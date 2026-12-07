@@ -39,6 +39,7 @@ static uint32_t sPresentationObject;
 #include "menu_text.h"  /* editable labels in the original menu texture slots */
 #include "menu_labels.h"      /* European menu art and native language selector pictures */
 #include "mods.h"             /* the look script mods ask for (bt3.look) */
+#include "hd_models.h"        /* HD models: replacement pieces, glTF export */
 #include <math.h>
 
 /* Stage-name overlay: defined here (C) so both the renderer (gs_gpu.c) and the game's menu (menu_c_e.c) can
@@ -2455,9 +2456,15 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     GsDraw d, *last;
     float us, vs;
     uint32_t i, k;
+    const HdPiece *hd;
 
-    if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
-        gsVuUniCount == MAX_VU_UNIFORMS) {
+    if (count < 3) {
+        return;
+    }
+    if (HdModels_Capturing()) HdModels_Capture(HD_KIND_STAGE, 0, vertices, count, NULL, (gGs.prim >> 4) & 1 ? gGs.tex0[ctx] : 0);
+    hd = HdModels_Find(HD_KIND_STAGE, vertices, count); /* an HD model's piece drawn instead (hd_models.c) */
+    if (gsVuVertCount + (hd ? hd->count : count) > MAX_VU_VERTS || gsVuIdxCount + (hd ? hd->idxCount : (count - 2) * 3) > MAX_VU_IDX ||
+        gsDrawCount == MAX_DRAWS || gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
     if (!draw_state(ctx, 0, 0, 2, &d, &us, &vs)) {
@@ -2472,9 +2479,15 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     if (depth_frac()) { u.misc[2] = -u.misc[2]; }
     d.vu = 2;
     d.first = gsVuIdxCount;
-    for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
-        for (k = 0; k < 3; k++) {
-            gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
+    if (hd != NULL) { /* the replacement's own triangles */
+        for (i = 0; i < hd->idxCount; i++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + hd->idx[i];
+        vertices = hd->verts;
+        count = hd->count;
+    } else {
+        for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
+            for (k = 0; k < 3; k++) {
+                gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
+            }
         }
     }
     d.count = gsVuIdxCount - d.first;
@@ -2504,9 +2517,16 @@ void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, co
     GsDraw d, *last;
     float us, vs;
     uint32_t i, k;
+    const HdPiece *hd;
+    const int hdKind = HdModels_KindOfLayer(layer);
 
-    if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
-        gsVuUniCount == MAX_VU_UNIFORMS) {
+    if (count < 3) {
+        return;
+    }
+    if (HdModels_Capturing()) HdModels_Capture(hdKind, layer, vertices, count, consts, (gGs.prim >> 4) & 1 ? gGs.tex0[ctx] : 0);
+    hd = HdModels_Find(hdKind, vertices, count); /* an HD model's piece drawn instead, animated by the same bones (hd_models.c) */
+    if (gsVuVertCount + (hd ? hd->count : count) > MAX_VU_VERTS || gsVuIdxCount + (hd ? hd->idxCount : (count - 2) * 3) > MAX_VU_IDX ||
+        gsDrawCount == MAX_DRAWS || gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
     sToonWanted = layer == 1; /* (the shading ramp: toon_sharpen) */
@@ -2535,8 +2555,16 @@ void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, co
     if (depth_frac()) { u.misc[2] = -u.misc[2]; }
     u.misc[3] = (float)layer;
     u.light2[0] = consts[41]; u.light2[1] = consts[45]; u.light2[2] = consts[49]; u.light2[3] = consts[53];
+    if (hd != NULL && HdModels_Debug() && (layer == 0 || layer >= 3)) { /* (replaced pieces tinted green: they match) */
+        u.color0[0] *= 0.35f; u.color0[2] *= 0.35f;
+    }
     d.vu = 1;
     d.first = gsVuIdxCount;
+    if (hd != NULL) { /* the replacement's own triangles */
+        for (i = 0; i < hd->idxCount; i++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + hd->idx[i];
+        vertices = hd->verts;
+        count = hd->count;
+    } else
     for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
         if (layer == 4) { /* debris: a flagged vertex does not complete a triangle */
             uint32_t flag;
@@ -5640,6 +5668,7 @@ void GsGpu_FrameEnd(void) {
     if (gGsResim) { /* a frame that is only being re-run: nothing was recorded, nothing is shown */
         return;
     }
+    HdModels_FrameEnd(); /* (a pending glTF export written, the folder read again when asked) */
     if (gsSkipFrame) {
         /* A skipped tick: nothing was recorded. The tick before's last pictures, if any are still waiting, are
            shown now (its real one); nothing can be blended over the gap, so the next tick has no in-between
