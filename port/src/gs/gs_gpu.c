@@ -1591,7 +1591,7 @@ static void vk_frame_end(void) {
             pass = NULL;
             continue;
         }
-        if (d->native == 6) { /* a script mod's look: the picture copied, then drawn back over itself, changed */
+        if (d->native == 6) { /* a script mod's look or the sharpening: the picture copied, then drawn back over itself, changed */
             if (pass != NULL) {
                 SDL_EndGPURenderPass(pass);
                 pass = NULL;
@@ -1622,7 +1622,7 @@ static void vk_frame_end(void) {
                     SDL_GPUTextureLocation from, to;
                     SDL_GPUColorTargetInfo ft;
                     SDL_GPUTextureSamplerBinding fs[3];
-                    float params[16 + GS_LIGHTS * 8];
+                    float params[16 + GS_LIGHTS * 8 + 4];
                     SDL_zero(from);
                     SDL_zero(to);
                     from.texture = sTgCol[d->target];
@@ -1687,6 +1687,10 @@ static void vk_frame_end(void) {
                             o[0] = l->x; o[1] = l->y; o[2] = l->rad; o[3] = l->z;
                             o[4] = l->r; o[5] = l->g; o[6] = l->b; o[7] = l->w;
                         }
+                    }
+                    {   /* sharpening (the setting "sharpen", gs_draw.c grade_add) */
+                        float *o = params + 16 + GS_LIGHTS * 8;
+                        o[0] = (float)d->mode[2] / 100.0f; o[1] = o[2] = o[3] = 0.0f;
                     }
                     SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
                     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

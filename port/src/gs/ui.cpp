@@ -28,6 +28,8 @@ extern "C" int GsGl_DirectXVersion(void);
 #include "game_profile.h"
 extern "C" int GsDraw_PerformanceMode(void);
 extern "C" int GsDraw_Anisotropy(void);
+extern "C" int GsDraw_Sharpen(void);
+extern "C" int gsSharpen;
 extern "C" int Port_SpecialMoveCameras(int change);
 #include "menu_translation.h"
 #include "online_language.h"
@@ -284,16 +286,23 @@ static const char *f1_text(const char *english) {
         {"High", "Alta", "Alta"},
         {"Ultra", "Ultra", "Ultra"},
         {"Custom", "Personalizada", "Personalizada"},
-        {"Sets resolution, smooth motion, the texture pack, anisotropic filtering and the stage blur at once.\n"
+        {"Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
          "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x. Ultra: 4x.\n"
          "Only the picture changes: online play is the same for everyone.",
-         "Ajusta de una vez la resolución, el movimiento fluido, el paquete de texturas, el filtrado anisotrópico y el desenfoque del escenario.\n"
+         "Ajusta de una vez la resolución, el movimiento fluido, el paquete de texturas, el filtrado anisotrópico, la nitidez y el desenfoque del escenario.\n"
          "Baja: 1x, 30 imágenes por segundo, sin paquete. Media: 2x. Alta: 3x. Ultra: 4x.\n"
          "Solo cambia la imagen: el juego en línea es igual para todos.",
-         "Ajusta de uma vez a resolução, o movimento suave, o pacote de texturas, a filtragem anisotrópica e o desfoque do cenário.\n"
+         "Ajusta de uma vez a resolução, o movimento suave, o pacote de texturas, a filtragem anisotrópica, a nitidez e o desfoque do cenário.\n"
          "Baixa: 1x, 30 quadros por segundo, sem pacote. Média: 2x. Alta: 3x. Ultra: 4x.\n"
          "Só a imagem muda: o jogo online é igual para todos."},
         {"Anisotropic filtering", "Filtrado anisotrópico", "Filtragem anisotrópica"},
+        {"Sharpness", "Nitidez", "Nitidez"},
+        {"Sharpens the fight's picture without touching the HUD (contrast-adaptive, like AMD CAS).\n"
+         "0 keeps it as it is. Vulkan, DirectX 12 and Mac only.",
+         "Afila la imagen del combate sin tocar el HUD (adaptativo al contraste, como AMD CAS).\n"
+         "0 la deja como está. Solo Vulkan, DirectX 12 y Mac.",
+         "Deixa a imagem do combate mais nítida sem mexer no HUD (adaptativo ao contraste, como AMD CAS).\n"
+         "0 a deixa como está. Só Vulkan, DirectX 12 e Mac."},
         {"Off", "Desactivado", "Desativado"},
         {"Keeps the texture pack's ground and walls sharp when seen at an angle.\n"
          "Takes effect after restarting the game. Not in performance mode.",
@@ -1850,14 +1859,15 @@ static void video_tab(PortVideo &v) {
         ImGui::Separator();
     }
     {   // Quality presets: one choice for the settings that cost the most. Only the picture changes (never the fight).
-        static const struct { const char *name; int scale, interp, texPack, aniso, sharpBlur; } presets[] = {
-            {"Low", 1, 0, 0, 1, 0}, {"Medium", 2, 1, 1, 4, 1}, {"High", 3, 1, 1, 8, 1}, {"Ultra", 4, 1, 1, 16, 1}};
+        static const struct { const char *name; int scale, interp, texPack, aniso, sharpBlur, sharpen; } presets[] = {
+            {"Low", 1, 0, 0, 1, 0, 0}, {"Medium", 2, 1, 1, 4, 1, 20}, {"High", 3, 1, 1, 8, 1, 35}, {"Ultra", 4, 1, 1, 16, 1, 50}};
         const int count = IM_ARRAYSIZE(presets), aniso = Port_Setting("anisotropy", 16);
         int current = -1;
         for (int i = 0; i < count && current < 0; i++) {
             const bool pack = v.texPackCount == 0 || (v.texPack != 0) == (presets[i].texPack != 0);
             const bool motion = presets[i].interp == 0 ? gsInterp == 0 : gsInterp != 0;
-            if (v.scale == presets[i].scale && pack && motion && aniso == presets[i].aniso && v.sharpBlur == presets[i].sharpBlur) current = i;
+            if (v.scale == presets[i].scale && pack && motion && aniso == presets[i].aniso && v.sharpBlur == presets[i].sharpBlur &&
+                GsDraw_Sharpen() == presets[i].sharpen) current = i;
         }
         ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0);
         ImGui::SetNextItemWidth(U(416.0f));
@@ -1871,13 +1881,15 @@ static void video_tab(PortVideo &v) {
                     if (presets[i].interp == 0 || gsInterp <= 0) gsInterp = presets[i].interp;
                     Port_SettingSave("interp", gsInterp);
                     Port_SettingSave("anisotropy", presets[i].aniso);
+                    gsSharpen = presets[i].sharpen;
+                    Port_SettingSave("sharpen", gsSharpen);
                     Port_SettingsWrite();
                 }
             }
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("%s", f1_text("Sets resolution, smooth motion, the texture pack, anisotropic filtering and the stage blur at once.\n"
+        ImGui::SetItemTooltip("%s", f1_text("Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
                               "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x. Ultra: 4x.\n"
                               "Only the picture changes: online play is the same for everyone."));
         ImGui::Separator();
@@ -2080,6 +2092,16 @@ static void video_tab(PortVideo &v) {
         if (!GsDraw_PerformanceMode() && levels[at] != GsDraw_Anisotropy()) {
             ImGui::TextDisabled("%s", f1_text("Restart the game to apply the new filtering."));
         }
+    }
+    {   // Sharpening (gs_draw.c GsDraw_Sharpen, shaders/grade.frag): applies at once
+        int pct = GsDraw_Sharpen();
+        ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0 || sGL);
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::SliderInt(f1_text("Sharpness"), &pct, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) { gsSharpen = pct; }
+        if (ImGui::IsItemDeactivatedAfterEdit()) { Port_SettingSave("sharpen", gsSharpen); Port_SettingsWrite(); }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", f1_text("Sharpens the fight's picture without touching the HUD (contrast-adaptive, like AMD CAS).\n"
+                              "0 keeps it as it is. Vulkan, DirectX 12 and Mac only."));
     }
 }
 

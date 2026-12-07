@@ -169,6 +169,18 @@ int GsDraw_PerformanceMode(void) { return sPerformanceMode; }
 /* Anisotropic filtering of a texture pack's textures on 3D geometry (gs_gpu.c, gs_gl.c): 1 off, else 2, 4, 8 or 16
    samples. BT3_ANISO wins over the setting "anisotropy" (default 16). Read once: the samplers are made when the
    renderer starts, so a change takes effect at the next start. Off in performance mode. Only the picture changes. */
+/* Sharpening of the fight's picture before its HUD (shaders/grade.frag, contrast-adaptive): the setting "sharpen",
+   0..100 percent (BT3_SHARPEN wins). 0, the default, keeps the picture as it was. Vulkan, DirectX 12 and Metal only
+   (the grade pass of the SDL GPU back end); not in performance mode. Read every frame: the slider applies at once. */
+int gsSharpen = -1;
+int GsDraw_Sharpen(void) {
+    if (gsSharpen < 0) {
+        const char *env = getenv("BT3_SHARPEN");
+        gsSharpen = env != NULL ? atoi(env) : Port_Setting("sharpen", 0);
+        gsSharpen = gsSharpen < 0 ? 0 : gsSharpen > 100 ? 100 : gsSharpen;
+    }
+    return sPerformanceMode ? 0 : gsSharpen;
+}
 int GsDraw_Anisotropy(void) {
     static int value;
     if (value == 0) {
@@ -2674,12 +2686,13 @@ static void grade_add(void) {
     float k = lk->vivid / 100.0f;
     int ls;
 
-    if ((lk->vivid <= 0 && lk->ambient <= 0 && lk->energy_light <= 0) || !grade_supported() ||
+    const int sharpen = GsDraw_Sharpen();
+    if ((lk->vivid <= 0 && lk->ambient <= 0 && lk->energy_light <= 0 && sharpen <= 0) || !grade_supported() ||
         sGradeFrame == gGsFrame || gsDrawCount >= MAX_DRAWS || gGsMainFbp < 0) {
         return;
     }
     /* Energy-only needs no copy, mip chain or fullscreen pass without lights. */
-    if(lk->vivid<=0 && lk->ambient<=0 && (sLightFrame!=gGsFrame || sLightCount==0))return;
+    if(lk->vivid<=0 && lk->ambient<=0 && sharpen<=0 && (sLightFrame!=gGsFrame || sLightCount==0))return;
     memset(&g, 0, sizeof(g));
     g.native = 6;
     g.scissor[2]=512*SCALE;g.scissor[3]=448*SCALE; /* displayed picture, not unused target padding */
@@ -2705,6 +2718,7 @@ static void grade_add(void) {
     g.rect[3] = (float)Port_PageAspectMilli() / 1000.0f * 448.0f / 512.0f; /* a GS pixel's width over its height */
     g.mode[0] = lk->vivid / 2;  /* the balance: half of the scene's colour cast out, with the vivid colours */
     g.mode[1] = lk->energy_light;
+    g.mode[2] = sharpen;        /* sharpening, percent (shaders/grade.frag) */
     ls = sLightSet++ % GS_LIGHT_SETS; /* the frame's lights, as a set of their own for the pass */
     gsGradeLightCount[ls] = sLightFrame == gGsFrame ? sLightCount : 0;
     memcpy(gsGradeLights[ls], sLights, sizeof(sLights));

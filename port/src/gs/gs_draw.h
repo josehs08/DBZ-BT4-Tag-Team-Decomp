@@ -28,6 +28,8 @@ extern int gsScale;
 /* Strength of glare and glow in percent of what the game's passes give (BT3_GLOW=<percent>; F6 / F7 change
    it by 10). Default 60: the user's choice on 2026-10-06 (100 looked too strong at the glare's peaks). */
 #define GLOW_DEFAULT 60
+int GsDraw_Sharpen(void);    /* 0..100: sharpening of the fight's picture (setting "sharpen"; SDL GPU back ends) */
+extern int gsSharpen;        /* its value, -1 before it is read; the settings window sets it */
 int GsDraw_Anisotropy(void); /* 1 = off, else 2..16: a pack's textures on 3D geometry (setting "anisotropy") */
 
 /* A vertex of a draw list, interleaved the way every back end receives it. */
