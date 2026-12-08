@@ -291,13 +291,13 @@ static const char *f1_text(const char *english) {
         {"Ultra", "Ultra", "Ultra"},
         {"Custom", "Personalizada", "Personalizada"},
         {"Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
-         "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x and HD lighting. Ultra: 4x.\n"
+         "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 2x, more sharpness and HD lighting. Ultra: 3x.\n"
          "Only the picture changes: online play is the same for everyone.",
          "Ajusta de una vez la resolución, el movimiento fluido, el paquete de texturas, el filtrado anisotrópico, la nitidez y el desenfoque del escenario.\n"
-         "Baja: 1x, 30 imágenes por segundo, sin paquete. Media: 2x. Alta: 3x e iluminación HD. Ultra: 4x.\n"
+         "Baja: 1x, 30 imágenes por segundo, sin paquete. Media: 2x. Alta: 2x, más nitidez e iluminación HD. Ultra: 3x.\n"
          "Solo cambia la imagen: el juego en línea es igual para todos.",
          "Ajusta de uma vez a resolução, o movimento suave, o pacote de texturas, a filtragem anisotrópica, a nitidez e o desfoque do cenário.\n"
-         "Baixa: 1x, 30 quadros por segundo, sem pacote. Média: 2x. Alta: 3x e iluminação HD. Ultra: 4x.\n"
+         "Baixa: 1x, 30 quadros por segundo, sem pacote. Média: 2x. Alta: 2x, mais nitidez e iluminação HD. Ultra: 3x.\n"
          "Só a imagem muda: o jogo online é igual para todos."},
         {"Anisotropic filtering", "Filtrado anisotrópico", "Filtragem anisotrópica"},
         {"Sharpness", "Nitidez", "Nitidez"},
@@ -1899,7 +1899,8 @@ static void video_tab(PortVideo &v) {
     }
     {   // Quality presets: one choice for the settings that cost the most. Only the picture changes (never the fight).
         static const struct { const char *name; int scale, interp, texPack, aniso, sharpBlur, sharpen, lighting; } presets[] = {
-            {"Low", 1, 0, 0, 1, 0, 0, 0}, {"Medium", 2, 1, 1, 4, 1, 20, 0}, {"High", 3, 1, 1, 8, 1, 35, 70}, {"Ultra", 4, 1, 1, 16, 1, 50, 100}};
+            {"Low", 1, 0, 0, 1, 0, 0, 0}, {"Medium", 2, 1, 1, 4, 1, 35, 0}, {"High", 2, 1, 1, 8, 1, 50, 70}, {"Ultra", 3, 1, 1, 16, 1, 50, 100}};
+        // (4x and above stay a manual choice: every step costs the square of the scale in pixels, effects included)
         const int count = IM_ARRAYSIZE(presets), aniso = Port_Setting("anisotropy", 16);
         int current = -1;
         for (int i = 0; i < count && current < 0; i++) {
@@ -1931,7 +1932,7 @@ static void video_tab(PortVideo &v) {
         }
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("%s", f1_text("Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
-                              "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 3x and HD lighting. Ultra: 4x.\n"
+                              "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 2x, more sharpness and HD lighting. Ultra: 3x.\n"
                               "Only the picture changes: online play is the same for everyone."));
         ImGui::Separator();
     }
