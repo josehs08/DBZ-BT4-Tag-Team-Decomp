@@ -202,6 +202,13 @@ static const char *f1_text(const char *english) {
         {"Language saved for the next launch.", "Idioma guardado para el próximo inicio.", "Idioma salvo para a próxima inicialização."},
         {"Full disc profile: text and voices. Install each ISO once using the launcher. The startup selector confirms your choice before the game begins.", "Perfil completo del disco: textos y voces. Instala cada ISO una vez con el instalador. El selector inicial confirma tu elección antes de empezar.", "Perfil completo do disco: textos e vozes. Instale cada ISO uma vez pelo instalador. A seleção inicial confirma a escolha antes do jogo começar."},
         {"Menu font", "Fuente de los menús", "Fonte dos menus"},
+        {"New main menu (test)", "Menú principal nuevo (prueba)", "Novo menu principal (teste)"},
+        {"A main menu of the PC version's own, sharp at any resolution, in place of the disc's.\n"
+         "It opens the same modes. Applies the next time the main menu opens.",
+         "Un menú principal propio de la versión de PC, nítido a cualquier resolución, en lugar del del disco.\n"
+         "Abre los mismos modos. Se aplica la próxima vez que se abra el menú principal.",
+         "Um menu principal próprio da versão de PC, nítido em qualquer resolução, no lugar do disco.\n"
+         "Abre os mesmos modos. Aplica-se na próxima vez que o menu principal abrir."},
         {"Battle font", "Fuente de combate", "Fonte de batalha"},
         {"Dialogue / UI font", "Fuente de diálogos e interfaz", "Fonte de diálogos e interface"},
         {"HUD Style", "Estilo del HUD", "Estilo do HUD"},
@@ -2717,6 +2724,17 @@ static void ui_tab(PortVideo &v) {
         ImGui::EndDisabled();
         ImGui::SetItemTooltip(f1_text("Full disc profile: text and voices. Install each ISO once using the launcher. The startup selector confirms your choice before the game begins."));
         if (choice != Port_GameProfileLanguage()) ImGui::TextWrapped("%s", f1_text("Language saved for the next launch."));
+        ImGui::Separator();
+    }
+    {   // The port's own main menu (src/menu/menu_a.c, MainMenu_NativeRun): drawn with sharp art and fonts in place of
+        // the disc's movie. Only the menu's look changes; never in an online session.
+        bool native = Port_Setting("native_main_menu", 0) != 0;
+        if (ImGui::Checkbox(f1_text("New main menu (test)"), &native)) {
+            Port_SettingSave("native_main_menu", native ? 1 : 0);
+            Port_SettingsWrite();
+        }
+        ImGui::SetItemTooltip("%s", f1_text("A main menu of the PC version's own, sharp at any resolution, in place of the disc's.\n"
+                              "It opens the same modes. Applies the next time the main menu opens."));
         ImGui::Separator();
     }
     struct FontSetting { const char *label; int *choice; int role; const char *tip; };

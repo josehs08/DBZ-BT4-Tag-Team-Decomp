@@ -71,9 +71,17 @@ textures too. Redraw an image at a higher resolution (2x, 4x...) with the same
 name and put it in `textures` (see [texture packs](texture_packs.md)). Alpha is
 saved as the console stores it (0-128 is fully transparent to fully opaque).
 
+## New main menu (test)
+
+**F1 > UI > New main menu (test)** replaces the disc's main menu with one drawn
+by the port (src/menu/menu_a.c, `MainMenu_NativeRun`) using the art in `tbo/ui`
+and TrueType lines, sharp at any resolution. It lists the same entries and opens
+the same modes; the game's own menu is used in online sessions and when the
+option is off (`native_main_menu`, `BT3_NATIVE_MENU`).
+
 ## Limits
 
 - Real shadow maps are not implemented: stage geometry reaches the renderer in
   screen space, without the world positions a shadow map needs.
-- Menus are not redrawn natively. They improve through textures only.
+- Only the main menu has a native version so far; the other menus improve through textures.
 - A replacement piece must keep the same skinning: two bones per piece.
