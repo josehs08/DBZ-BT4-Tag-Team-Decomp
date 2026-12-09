@@ -306,7 +306,7 @@ def main():
     if pending:  # the macOS build's second step, now that every definition of the program is listed (macwin.py)
         import macwin
         macwin.sigs([ll for ll, _, _ in pending])
-        with concurrent.futures.ProcessPoolExecutor(16) as ex:
+        with concurrent.futures.ProcessPoolExecutor(int(os.environ.get("BT3_BUILD_JOBS", "16"))) as ex:
             for o, rc, err in ex.map(mac_finish, pending):
                 if rc:
                     print("FAILED", pathlib.Path(o).name, next((l for l in err.splitlines() if "rror" in l or "macwin" in l), err.strip()[:150])[:300])
