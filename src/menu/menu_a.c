@@ -767,7 +767,6 @@ static const char *const sNmWords[3][3] = { /* the title, confirm, back */
     {"Men\xC3\xBA principal", "Elegir", "Volver"},
     {"Menu principal", "Escolher", "Voltar"},
 };
-static const s32 sNmPose[4] = {TBO_HOSTS_MIC_WAVE, TBO_HOSTS_THUMBS_UP, TBO_HOSTS_CHEER, TBO_HOSTS_BINOCULARS};
 
 static s32 MainMenu_NativeLang(void) { /* the game's language (the disc profile): 0 Spanish, 1 English, 2 Portuguese */
     s32 l = Port_GameProfileLanguage();
@@ -784,11 +783,48 @@ static s32 MainMenu_NativeMode(s32 item) {
     return item >= 0 && item < 11 ? modes[item] : 0;
 }
 
+/* The look (the "minimal" direction Jose chose): a dark screen with a warm glow on the right, the items as plain
+   condensed capitals in a column (the one under the cursor large and white after an accent line, the others grey),
+   the chosen mode's name very large and faint behind, the line about it at the foot. Letters are the online
+   screens' TrueType lines, drawn filled without their outline. */
+extern int PortTbo_TextIdLiteral(const char *text, int kind);
+extern int PortTbo_TextInfo(int id, int what);
+extern float Port_MenuTextNarrow(void);
+#define NM_ACCENT Ps_Rgba(0xFF, 0x8A, 0x1F, 0x80)
+
+/* Capitals of UTF-8 text: a..z and the accented letters of Latin-1 (U+00E0..U+00FE but the sign of division). */
+static void MainMenu_NativeUpper(char *dst, const char *src, s32 size) {
+    s32 n = 0;
+    while (*src && n < size - 1) {
+        u8 c = (u8)*src++;
+        if (c >= 'a' && c <= 'z') c -= 0x20;
+        else if (c == 0xC3 && n < size - 2 && (u8)*src >= 0xA0 && (u8)*src <= 0xBE && (u8)*src != 0xB7) {
+            dst[n++] = (char)c; c = (u8)*src++ - 0x20;
+        }
+        dst[n++] = (char)c;
+    }
+    dst[n] = 0;
+}
+
+/* A line of letters, filled flat (no outline), its pen at x, its baseline at `base`, capitals `cap` units high,
+   squeezed to `width` when wider (0: no limit); align 0 left, 2 right. Returns its width. */
+static f32 MainMenu_NativeText(const char *str, f32 x, f32 base, f32 cap, f32 width, s32 align, u32 color, s32 alpha) {
+    s32 id = str[0] ? PortTbo_TextIdLiteral(str, 0) : -1;
+    f32 fit = 1.0f, w;
+    if (id < 0) return 0.0f;
+    w = (f32)PortTbo_TextInfo(id, 0) / 1000.0f * cap * PS_UNIT_X * Port_MenuTextNarrow();
+    if (width > 0.0f && w > width) { fit = width / w; w = width; }
+    if (align == 2) x -= w;
+    Ps_Line(id, x, base, cap, fit, color, color, color, 1, alpha);
+    return w;
+}
+
 /* The native menu's frame loop: MainMenu_Run's answer (1 a mode was chosen, 0 back to the title). */
 static s32 MainMenu_NativeRun(void) {
     s32 items[MAINMENU_ITEM_MAX + 1], count = 0, cur = 0, i, lang = MainMenu_NativeLang();
-    s32 frames = 0, result = 1, leaving = 0, poseAt = 0;
+    s32 frames = 0, result = 1, leaving = 0, changed = 0;
     f32 selY;
+    char upper[96];
 
     for (i = 0; i < MAINMENU_ITEM_MAX; i++) { /* (as MainMenu_Init) */
         if (i == 4 || i == MAINMENU_TBO) continue;
@@ -800,24 +836,23 @@ static s32 MainMenu_NativeRun(void) {
     for (i = 0; i < count; i++) {
         if (items[i] == gProgress->mainMenuItem) cur = i;
     }
-#define NM_ROW_Y(n) (70.0f + 24.0f * (f32)(n))
-#define NM_ROW_END(n) (262.0f - 4.0f * (f32)(n))
+#define NM_TOP 84.0f
+#define NM_ROW 23.0f   /* a grey item's height */
+#define NM_SEL 32.0f   /* the chosen one's */
+#define NM_ROW_Y(n) (NM_TOP + NM_ROW * (f32)(n) + ((n) > cur ? NM_SEL - NM_ROW : 0.0f))
     selY = NM_ROW_Y(cur);
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         extern int Port_LobbyWantsScreen(void);
-        s32 live, mode;
-        f32 in, slide, aspect, pic, u, v;
-        char *name;
+        s32 live, mode, item;
+        f32 in, slide, left, right, x0, y, t;
+        const char *name;
 
         Gfx_BeginFrame();
         Pad_Update();
         Snd_Update();
         ColorFade_Update();
         live = !leaving && ColorFade_IsInDone();
-        Ps_PromptsClear();
-        Ps_Prompt(0, (char *)sNmWords[lang][1]);
-        Ps_Prompt(2, (char *)sNmWords[lang][2]);
         if (live && Port_LobbyWantsScreen()) { /* (as MainMenu_Input: a lobby's screen, in Tenkaichi Budokai Online) */
             gPortScreen = PORT_SCREEN_TBO;
             gProgress->mode = MPROG_MODE_PORT_SCREEN;
@@ -826,7 +861,7 @@ static s32 MainMenu_NativeRun(void) {
         } else if (live) {
             if (gPad[0].gameRepeat & (PADG_UP | PADG_DOWN)) {
                 cur = (cur + ((gPad[0].gameRepeat & PADG_UP) ? count - 1 : 1)) % count;
-                poseAt = frames;
+                changed = frames;
                 Snd_PlaySe(1, 0);
             } else if (gPad[0].gamePressed & PADG_CROSS) {
                 mode = MainMenu_NativeMode(items[cur]);
@@ -849,48 +884,69 @@ static s32 MainMenu_NativeRun(void) {
         Port_MenuPage(52); /* (as the online screens: widescreen menus) */
         Ps_PageSet();
         Ps_SetShift(0);
-        /* the tournament grounds over the whole window, darker on the side of the list */
-        aspect = (f32)Port_PageAspectMilli() / 1000.0f;
-        pic = Ps_PicW(TBO_BG) / Ps_PicH(TBO_BG);
-        u = aspect < pic ? aspect / pic : 1.0f;
-        v = aspect < pic ? 1.0f : pic / aspect;
-        Ps_SpriteScreen(TBO_BG, 0.0f, 0.0f, 512.0f, 448.0f, 0.5f - u * 0.5f, 0.5f - v * 0.5f, 0.5f + u * 0.5f, 0.5f + v * 0.5f, PS_PLAIN, 0x80);
-        Ps_Quad(Ps_Left(), 0.0f, 300.0f, 0.0f, Ps_Left(), 448.0f, 300.0f, 448.0f,
-                Ps_Rgba(8, 6, 24, 0x60), Ps_Rgba(8, 6, 24, 0x00), Ps_Rgba(8, 6, 24, 0x60), Ps_Rgba(8, 6, 24, 0x00));
-
+        left = Ps_Left();
+        right = 512.0f - left;
+        x0 = left + (right - left) * 0.075f;
         in = frames < 24 ? (f32)frames / 24.0f : 1.0f;
         in = 1.0f - (1.0f - in) * (1.0f - in);
-        slide = (1.0f - in) * -170.0f;
-        Ps_Stand(sNmPose[(poseAt / 7 + items[cur]) & 3], 400.0f - slide * 0.5f, 336.0f + 2.0f * sinf((f32)frames * 0.07f), 250.0f, 0x80);
+        slide = (1.0f - in) * -40.0f;
+        item = items[cur] == MAINMENU_TBO ? 11 : items[cur];
 
-        selY += (NM_ROW_Y(cur) - selY) * 0.35f;
-        for (i = 0; i < count; i++) {
-            if (i != cur) Ps_Pill(TBO_KIT_BAR, -30.0f + slide, NM_ROW_Y(i), NM_ROW_END(i) + slide, NM_ROW_Y(i) + 22.0f, 0x78);
-        }
-        Ps_Pill(TBO_KIT_SEL, -30.0f + slide, selY - 3.0f, NM_ROW_END(cur) + 20.0f + slide, selY + 25.0f, 0x80);
+        /* the ground: near black, a warm glow on the right that breathes */
+        Ps_ScreenQuad(0.0f, 0.0f, 512.0f, 0.0f, 0.0f, 448.0f, 512.0f, 448.0f,
+                      Ps_Rgba(8, 8, 12, 0x80), Ps_Rgba(8, 8, 12, 0x80), Ps_Rgba(8, 8, 12, 0x80), Ps_Rgba(8, 8, 12, 0x80));
+        t = 0.9f + 0.1f * sinf((f32)frames * 0.02f);
+        Ps_Disc(right - 150.0f, 210.0f, 250.0f * t, Ps_Rgba(0x46, 0x2A, 0x10, 0x80), Ps_Rgba(8, 8, 12, 0x00));
+        Ps_Disc(right - 150.0f, 210.0f, 120.0f * t, Ps_Rgba(0x5A, 0x34, 0x12, 0x50), Ps_Rgba(0x46, 0x2A, 0x10, 0x00));
 
-        /* the dragon balls of the save (all seven: Shenron is listed) */
+        /* the chosen mode's name, very large and faint, behind (it comes in from the right when the cursor moves) */
+        name = sNmName[lang][item];
+        MainMenu_NativeUpper(upper, name, sizeof(upper));
+        t = frames - changed < 16 ? (f32)(frames - changed) / 16.0f : 1.0f;
+        MainMenu_NativeText(upper, right - 18.0f + (1.0f - t) * 24.0f, 250.0f, 64.0f, right - left - 250.0f, 2,
+                            Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), (s32)(14.0f * t));
+
+        /* the heading, the dragon balls of the save */
+        MainMenu_NativeText("BT4", x0, 46.0f, 11.0f, 0.0f, 0, NM_ACCENT, 0x80);
+        MainMenu_NativeUpper(upper, sNmWords[lang][0], sizeof(upper));
+        MainMenu_NativeText(upper, x0, 60.0f, 5.5f, 0.0f, 0, Ps_Rgba(0x8B, 0x8B, 0x96, 0x80), 0x80);
         for (i = 0; i < 7; i++) {
             s32 lit = (gSaveData->unlockFlags >> i) & 1;
-            Ps_Disc(352.0f + 20.0f * (f32)i, 30.0f, 7.0f, lit ? Ps_Rgba(0xFF, 0xD0, 0x50, 0x80) : Ps_Rgba(0x40, 0x40, 0x50, 0x50),
-                    lit ? Ps_Rgba(0xE0, 0x70, 0x10, 0x80) : Ps_Rgba(0x20, 0x20, 0x30, 0x50));
+            Ps_Disc(right - 22.0f - 10.0f * (f32)(6 - i), 42.0f, 3.5f, lit ? NM_ACCENT : Ps_Rgba(0x40, 0x40, 0x48, 0x80),
+                    lit ? NM_ACCENT : Ps_Rgba(0x40, 0x40, 0x48, 0x80));
         }
 
-        Ps_Panel(TBO_KIT_WINDOW, 14.0f, 348.0f, 498.0f, 404.0f, 0x80);
-
-        PortOnline_Raw(1); /* (the lines are in the chosen language already) */
-        Ps_Heading(16.0f, Ps_TextTop(30.0f, 1.3f), (char *)sNmWords[lang][0], 1.3f, 300.0f, 0x80);
+        /* the list */
+        selY += (NM_ROW_Y(cur) - selY) * 0.4f;
         for (i = 0; i < count; i++) {
-            name = (char *)sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
+            const char *n = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
+            f32 rowIn = frames < 30 ? ((f32)frames - (f32)i * 1.5f) / 14.0f : 1.0f;
+            s32 a = rowIn <= 0.0f ? 0 : rowIn >= 1.0f ? 0x80 : (s32)(128.0f * rowIn);
+
+            MainMenu_NativeUpper(upper, n, sizeof(upper));
             if (i == cur) {
-                Ps_Text(30.0f + slide, Ps_TextTop(selY + 11.0f, 1.0f), name, 1.0f, NM_ROW_END(i) - 36.0f, 1);
+                y = selY + 24.0f;
+                Ps_Rect(x0 + slide, y - 10.0f, x0 + slide + 16.0f, y - 8.5f, NM_ACCENT, NM_ACCENT);
+                MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 19.0f, 300.0f, 0, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), a);
             } else {
-                Ps_Text(30.0f + slide, Ps_TextTop(NM_ROW_Y(i) + 11.0f, 0.9f), name, 0.9f, NM_ROW_END(i) - 36.0f, 0);
+                y = NM_ROW_Y(i) + 16.0f;
+                MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 10.5f, 300.0f, 0, Ps_Rgba(0x8E, 0x8E, 0x9A, 0x80), a);
             }
         }
-        Ps_Text(30.0f, Ps_TextTop(376.0f, 0.62f), (char *)sNmLine[lang][items[cur] == MAINMENU_TBO ? 11 : items[cur]], 0.62f, 452.0f, 0);
-        PortOnline_Raw(0);
-        Ps_PromptsDraw();
+
+        /* the line about it, and the buttons */
+        Ps_Rect(x0, 384.0f, x0 + 28.0f, 385.2f, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30), Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30));
+        MainMenu_NativeText(sNmLine[lang][item], x0, 403.0f, 7.0f, 300.0f, 0, Ps_Rgba(0xB9, 0xB9, 0xC4, 0x80), 0x80);
+        {
+            f32 bx = right - 22.0f, w;
+            MainMenu_NativeUpper(upper, sNmWords[lang][2], sizeof(upper));
+            w = MainMenu_NativeText(upper, bx, 420.0f, 5.5f, 0.0f, 2, Ps_Rgba(0xA0, 0xA0, 0xAB, 0x80), 0x80);
+            Ps_Button(2, bx - w - 9.0f, 417.0f, 13.0f);
+            bx -= w + 28.0f;
+            MainMenu_NativeUpper(upper, sNmWords[lang][1], sizeof(upper));
+            w = MainMenu_NativeText(upper, bx, 420.0f, 5.5f, 0.0f, 2, Ps_Rgba(0xA0, 0xA0, 0xAB, 0x80), 0x80);
+            Ps_Button(0, bx - w - 9.0f, 417.0f, 13.0f);
+        }
         ColorFade_Draw();
         Port_MenuPage(0);
         File_Stub264D90();
@@ -904,8 +960,10 @@ static s32 MainMenu_NativeRun(void) {
             break;
         }
     }
+#undef NM_TOP
+#undef NM_ROW
+#undef NM_SEL
 #undef NM_ROW_Y
-#undef NM_ROW_END
     sceGsSyncPath(0, 0);
     Dma_ResetBuffers();
     return result;
