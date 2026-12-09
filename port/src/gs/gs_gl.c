@@ -692,7 +692,7 @@ static void bind_target(int i, int clear) {
     if (clear) {
         /* as the Vulkan back end clears: colour and alpha 0 (alpha 1 only with the magenta aid), the alpha byte 0 */
         float col[4] = {0.0f, 0.0f, 0.0f, 0.0f}, aux[4] = {0.0f, 0.0f, 0.0f, 0.0f}, dep = 0.0f;
-        if (getenv("BT3_GPU_MAGENTA") != NULL) { col[0] = 1.0f; col[2] = 1.0f; col[3] = 1.0f; }
+        if (getenv("BT3_GPU_MAGENTA") != NULL || GsDraw_Cutout()) { col[0] = 1.0f; col[2] = 1.0f; col[3] = 1.0f; }
         glDisable(GL_SCISSOR_TEST);
         /* a clear obeys the write masks of the draw before it: open them (the caller sets its pipeline again) */
         if (sHasIndexed) { glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); }

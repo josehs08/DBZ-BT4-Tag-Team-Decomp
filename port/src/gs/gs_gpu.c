@@ -1789,7 +1789,7 @@ static void vk_frame_end(void) {
             ct.store_op = SDL_GPU_STOREOP_STORE;
             cts[1] = ct;
             cts[1].texture = sTgAux[d->target];
-            if (getenv("BT3_GPU_MAGENTA") != NULL) { ct.clear_color.r = 1.0f; ct.clear_color.b = 1.0f; ct.clear_color.a = 1.0f; }
+            if (getenv("BT3_GPU_MAGENTA") != NULL || GsDraw_Cutout()) { ct.clear_color.r = 1.0f; ct.clear_color.b = 1.0f; ct.clear_color.a = 1.0f; }
             dt.texture = sTgDep[d->target];
             dt.load_op = gsTargets[d->target].cleared ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
             dt.store_op = SDL_GPU_STOREOP_STORE;

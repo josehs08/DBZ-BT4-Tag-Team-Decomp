@@ -79,6 +79,19 @@ and TrueType lines, sharp at any resolution. It lists the same entries and opens
 the same modes; the game's own menu is used in online sessions and when the
 option is off (`native_main_menu`, `BT3_NATIVE_MENU`).
 
+### Renders
+
+Each entry can show a picture on the right: `renders/main_<n>.png` next to the
+program, `n` the entry (0 to 10 in the disc's order, 11 Tenkaichi Budokai
+Online). A missing file is simply not drawn. To make one from the game's own
+models, run a battle with `BT4_CUTOUT=1` (only the fighters are drawn, over
+magenta), take a screenshot (`BT3_SHOT`), and key it:
+
+```sh
+BT4_CUTOUT=1 BT3_DEMO=1 BT3_CHARA=<id> BT3_SHOT=60 ./BT4decomp
+python3 port/tools/cutout_renders.py port/build/shots/gpu_00600.ppm renders/main_0.png --box x0,y0,x1,y1
+```
+
 ## Limits
 
 - Real shadow maps are not implemented: stage geometry reaches the renderer in

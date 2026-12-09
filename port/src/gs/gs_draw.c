@@ -34,6 +34,15 @@
 #include "menu_wide_layout.h"
 #include "menu_panel_layout.h"
 static uint32_t sPresentationObject;
+
+/* BT4_CUTOUT=1 (a tool for making the native main menu's renders, port/tools/cutout_renders.py): only the
+   fighters are drawn, over a frame cleared to magenta every frame; no stage, objects, effects, 2D or HUD. A
+   screenshot (BT3_SHOT) then keys the magenta out. Never on unless asked: nothing else reads it. */
+int GsDraw_Cutout(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("BT4_CUTOUT") != NULL && atoi(getenv("BT4_CUTOUT")) != 0;
+    return on;
+}
 #include "ui.h"         /* PortVideo and the window helpers */
 #include "gs_texpack.h" /* texture packs (replacement textures) */
 #include "menu_text.h"  /* editable labels in the original menu texture slots */
@@ -304,6 +313,10 @@ void GsGpu_ListStart(void) {
     texture_cache_trim();
     menu_hd_trim(0);
     sMenuFree = 0;
+    if (GsDraw_Cutout() && gGsMainFbp >= 0) { /* (BT4_CUTOUT: the frame starts magenta and at the far depth) */
+        int t = GsDraw_TargetGet((uint32_t)gGsMainFbp, 0);
+        if (t >= 0) gsTargets[t].cleared = 0;
+    }
     gDrawStartNs = SDL_GetTicksNS(); /* (gs_gpu.c's clock, where it is compared) */
     gDrawTexNs = gDrawPipeNs = gDrawUpBytes = gDrawImgNs = gDrawLookNs = gDrawVuNs = gDrawXferNs = 0;
     gDrawNewTex = gDrawImgMade = gDrawImgFreed = gDrawImgPooled = 0;
@@ -513,6 +526,36 @@ static GsTex sTboTex[TBO_ART_COUNT];
 static unsigned char sTboMissing[TBO_ART_COUNT]; /* not found or not readable: not looked for again */
 static GsTex sLangTex[3];
 static unsigned char sLangMissing[3];
+static GsTex sRenderTex[TBO_RENDER_COUNT];
+static unsigned char sRenderMissing[TBO_RENDER_COUNT];
+static uint32_t sRenderSize[TBO_RENDER_COUNT]; /* width << 16 | height, once read */
+
+/* renders/main_<n>.png next to the program (then in the current directory) */
+static SDL_Surface *render_png(int n, char *path, size_t size) {
+    const char *base = SDL_GetBasePath();
+    SDL_Surface *png;
+    snprintf(path, size, "%srenders/main_%d.png", base != NULL ? base : "", n);
+    png = SDL_LoadPNG(path);
+    if (png == NULL) {
+        snprintf(path, size, "renders/main_%d.png", n);
+        png = SDL_LoadPNG(path);
+    }
+    return png;
+}
+
+/* The size of the native main menu's render n (width << 16 | height), 0 without one. Read once. */
+int Port_MenuRenderSize(int n) {
+    char path[1024];
+    SDL_Surface *png;
+    if (n < 0 || n >= TBO_RENDER_COUNT || sRenderMissing[n]) return 0;
+    if (sRenderSize[n] == 0) {
+        png = render_png(n, path, sizeof(path));
+        if (png == NULL) { sRenderMissing[n] = 1; return 0; }
+        sRenderSize[n] = ((uint32_t)png->w << 16) | ((uint32_t)png->h & 0xFFFF);
+        SDL_DestroySurface(png);
+    }
+    return (int)sRenderSize[n];
+}
 
 /* Makes a texture of RGBA pixels (the GS's alpha) with its smaller copies, each half the one before, averaged by
    2 x 2: these pictures are mostly shown smaller than they are (letters, the crest), and one sample of the full
@@ -626,6 +669,7 @@ static GsTex tbo_texture(uint32_t id) {
     GsTex *cached;
     unsigned char *missing;
     int languageArt = id >= TBO_LANG_BG && id <= TBO_LANG_ARROW_RIGHT;
+    int renderArt = id >= TBO_RENDER_BASE && id < TBO_RENDER_BASE + TBO_RENDER_COUNT;
 
     if(id==TBO_MAIN_ONLINE_OFF||id==TBO_MAIN_ONLINE_ON){
         static GsTex lettering[2];static int tried;
@@ -644,11 +688,11 @@ static GsTex tbo_texture(uint32_t id) {
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
     }
-    if (id >= TBO_ART_COUNT && !languageArt) {
+    if (id >= TBO_ART_COUNT && !languageArt && !renderArt) {
         return gsWhite;
     }
-    cached = languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
-    missing = languageArt ? &sLangMissing[id - TBO_LANG_BG] : &sTboMissing[id];
+    cached = renderArt ? &sRenderTex[id - TBO_RENDER_BASE] : languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
+    missing = renderArt ? &sRenderMissing[id - TBO_RENDER_BASE] : languageArt ? &sLangMissing[id - TBO_LANG_BG] : &sTboMissing[id];
     if (*missing) return gsWhite;
     if (*cached != 0) {
         return *cached;
@@ -656,7 +700,9 @@ static GsTex tbo_texture(uint32_t id) {
     if (sBackend->texSlotsLeft() <= 0) {
         return gsWhite; /* (no room this frame: the next one tries again) */
     }
-    if (languageArt) {
+    if (renderArt) {
+        png = render_png((int)(id - TBO_RENDER_BASE), path, sizeof(path));
+    } else if (languageArt) {
         if (MenuLabels_LanguageArtPixels((int)id, &native, &nativeW, &nativeH)) {
             w = (uint32_t)nativeW;
             h = (uint32_t)nativeH;
@@ -1964,6 +2010,7 @@ extern int PortHud_Hidden(void);
 static int sHudScope;
 extern int Mods_HudHidden(void);
 void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
+    if (GsDraw_Cutout()) return; /* (only the fighters) */
     if(presentation_hud() && PortHud_Hidden())return;
     if(sHudScope && (sHudScope & Mods_HudHidden()))return;
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
@@ -2386,6 +2433,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
    as floats, a slot the original fills with s, t). A flagged vertex means: the triangle that ends here is not
    drawn (it only joins two real triangles of the strip). */
 void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *consts) {
+    if (GsDraw_Cutout()) return; /* (only the fighters) */
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2450,6 +2498,7 @@ void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *
 /* Vertex program 4 as a shader: one strip of stage geometry (see shaders/vu4.vert). Vertices: position, colour
    (0..255 floats), texture coordinates, 48 bytes; the screen matrix is VU memory 0..3. */
 void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *consts) {
+    if (GsDraw_Cutout()) return; /* (only the fighters) */
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2511,6 +2560,7 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
 /* Vertex program 0 as a shader: one strip of the fighters' models (see shaders/vu0.vert and gs_vu1.c). The strip
    becomes a triangle list of the program's own 48-byte vertices; the constants go into a uniform block. */
 void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
+    if (GsDraw_Cutout() && (layer == 3 || layer == 4)) return; /* (only the fighters) */
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }

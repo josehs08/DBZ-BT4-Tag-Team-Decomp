@@ -791,6 +791,7 @@ static s32 MainMenu_NativeMode(s32 item) {
 extern int PortTbo_TextIdLiteral(const char *text, int kind);
 extern int PortTbo_TextInfo(int id, int what);
 extern float Port_MenuTextNarrow(void);
+extern int Port_MenuRenderSize(int n);
 #define NM_ACCENT Ps_Rgba(0xFF, 0x8A, 0x1F, 0x80)
 
 /* Capitals of UTF-8 text: a..z and the accented letters of Latin-1 (U+00E0..U+00FE but the sign of division). */
@@ -907,6 +908,20 @@ static s32 MainMenu_NativeRun(void) {
         MainMenu_NativeText(upper, right - 18.0f + (1.0f - t) * 24.0f, 250.0f, 64.0f, right - left - 250.0f, 2,
                             Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), (s32)(14.0f * t));
 
+        /* the chosen mode's render (renders/main_<item>.png, optional), standing on the right over the glow; it
+           slides in and fades up when the cursor moves */
+        {
+            s32 size = Port_MenuRenderSize(item);
+            if (size != 0) {
+                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 400.0f, w, cx;
+                w = h * pw / ph * 0.857f;
+                if (w > (right - left) * 0.5f) { h *= (right - left) * 0.5f / w; w = (right - left) * 0.5f; }
+                cx = right - 30.0f - w * 0.5f + (1.0f - t) * 30.0f;
+                Ps_Sprite(TBO_RENDER_BASE + item, cx - w * 0.5f, 448.0f - h, cx + w * 0.5f, 448.0f,
+                          0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, (s32)(128.0f * t * in));
+            }
+        }
+
         /* the heading, the dragon balls of the save */
         MainMenu_NativeText("BT4", x0, 46.0f, 11.0f, 0.0f, 0, NM_ACCENT, 0x80);
         MainMenu_NativeUpper(upper, sNmWords[lang][0], sizeof(upper));
@@ -945,17 +960,17 @@ static s32 MainMenu_NativeRun(void) {
         }
 
         /* the line about it, and the buttons */
-        Ps_Rect(x0, 384.0f, x0 + 28.0f, 385.2f, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30), Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30));
-        MainMenu_NativeText(sNmLine[lang][item], x0, 403.0f, 7.0f, 300.0f, 0, Ps_Rgba(0xB9, 0xB9, 0xC4, 0x80), 0x80);
+        Ps_Rect(x0, 382.0f, x0 + 28.0f, 383.2f, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30), Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30));
+        MainMenu_NativeText(sNmLine[lang][item], x0, 405.0f, 9.5f, right - x0 - 200.0f, 0, Ps_Rgba(0xB9, 0xB9, 0xC4, 0x80), 0x80);
         {
             f32 bx = right - 22.0f, w;
             MainMenu_NativeUpper(upper, sNmWords[lang][2], sizeof(upper));
-            w = MainMenu_NativeText(upper, bx, 420.0f, 5.5f, 0.0f, 2, Ps_Rgba(0xA0, 0xA0, 0xAB, 0x80), 0x80);
-            Ps_Button(2, bx - w - 9.0f, 417.0f, 13.0f);
-            bx -= w + 28.0f;
+            w = MainMenu_NativeText(upper, bx, 422.0f, 8.0f, 0.0f, 2, Ps_Rgba(0xC8, 0xC8, 0xD2, 0x80), 0x80);
+            Ps_Button(2, bx - w - 12.0f, 417.5f, 18.0f);
+            bx -= w + 38.0f;
             MainMenu_NativeUpper(upper, sNmWords[lang][1], sizeof(upper));
-            w = MainMenu_NativeText(upper, bx, 420.0f, 5.5f, 0.0f, 2, Ps_Rgba(0xA0, 0xA0, 0xAB, 0x80), 0x80);
-            Ps_Button(0, bx - w - 9.0f, 417.0f, 13.0f);
+            w = MainMenu_NativeText(upper, bx, 422.0f, 8.0f, 0.0f, 2, Ps_Rgba(0xC8, 0xC8, 0xD2, 0x80), 0x80);
+            Ps_Button(0, bx - w - 12.0f, 417.5f, 18.0f);
         }
         ColorFade_Draw();
         Port_MenuPage(0);
