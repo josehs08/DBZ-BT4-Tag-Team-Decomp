@@ -913,11 +913,12 @@ static s32 MainMenu_NativeRun(void) {
         {
             s32 size = Port_MenuRenderSize(item);
             if (size != 0) {
-                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 400.0f, w, cx;
+                /* between the dragon balls (y 50) and the line above the prompts (y 376), off the right edge */
+                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 310.0f, w, cx, feet = 372.0f;
                 w = h * pw / ph * 0.857f;
-                if (w > (right - left) * 0.5f) { h *= (right - left) * 0.5f / w; w = (right - left) * 0.5f; }
-                cx = right - 30.0f - w * 0.5f + (1.0f - t) * 30.0f;
-                Ps_Sprite(TBO_RENDER_BASE + item, cx - w * 0.5f, 448.0f - h, cx + w * 0.5f, 448.0f,
+                if (w > (right - left) * 0.42f) { h *= (right - left) * 0.42f / w; w = (right - left) * 0.42f; }
+                cx = right - 70.0f - w * 0.5f + (1.0f - t) * 30.0f;
+                Ps_Sprite(TBO_RENDER_BASE + item, cx - w * 0.5f, feet - h, cx + w * 0.5f, feet,
                           0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, (s32)(128.0f * t * in));
             }
         }

@@ -53,8 +53,8 @@ def write_png(path, w, h, rgba):
 
 
 def key(w, h, rgb, box):
-    """RGBA with the magenta keyed out: how magenta a pixel is (min(r, b) - g) above 200 is background, below 90
-    the fighter, between them a soft edge whose magenta share is taken back out of its colour."""
+    """RGBA with the magenta keyed out: how magenta a pixel is (min(r, b) - g) from 240 is background, up to 170
+    the fighter (purple clothes and Frieza's plates stay whole), between them a soft edge whose magenta share is taken back out of its colour."""
     x0, y0, x1, y1 = box
     out = bytearray(w * h * 4)
     for y in range(y0, y1):
@@ -63,13 +63,13 @@ def key(w, h, rgb, box):
             i = (row + x) * 3
             r, g, b = rgb[i], rgb[i + 1], rgb[i + 2]
             m = min(r, b) - g
-            if m >= 200:
+            if m >= 240:
                 continue
             o = (row + x) * 4
-            if m <= 90:
+            if m <= 170:
                 out[o:o + 4] = bytes((r, g, b, 255))
                 continue
-            a = (200 - m) / 110.0
+            a = (240 - m) / 70.0
             k = 1.0 - a  # magenta share: (255, 0, 255) * k
             out[o] = max(0, min(255, int((r - 255 * k) / a)))
             out[o + 1] = max(0, min(255, int(g / a)))
