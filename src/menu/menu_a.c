@@ -729,11 +729,12 @@ extern f32 sinf(f32 x);
 extern int Port_PageAspectMilli(void);
 
 s32 MainMenu_NativeEnabled(void) {
-    const char *e = getenv("BT3_NATIVE_MENU");
+    extern int Port_NativeMainMenu(void); /* port/src/gs/hd_models.c: the setting (host code: getenv's text is not
+                                             reachable from here, only whether it is set) */
     if (getenv("BT4_RENDER_TEST") != NULL || Port_NetSession()) {
         return 0;
     }
-    return e != NULL ? atoi(e) != 0 : Port_Setting("native_main_menu", 0) != 0;
+    return Port_NativeMainMenu();
 }
 
 /* Names and lines by item (0..10, then Tenkaichi Budokai Online), in English, Spanish and Portuguese. */

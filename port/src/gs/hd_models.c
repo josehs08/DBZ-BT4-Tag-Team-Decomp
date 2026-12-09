@@ -750,3 +750,10 @@ void HdModels_FrameEnd(void) {
         else if (++sExportFrames > 600) { SDL_snprintf(sStatus, sizeof(sStatus), "nothing was drawn"); sExport = 0; }
     }
 }
+
+/* The port's own main menu (src/menu/menu_a.c, MainMenu_NativeRun): the PC setting "native_main_menu",
+   BT3_NATIVE_MENU wins. Here (host code) because the game's code cannot read an environment variable's text. */
+int Port_NativeMainMenu(void) {
+    const char *e = getenv("BT3_NATIVE_MENU");
+    return e != NULL ? atoi(e) != 0 : Port_Setting("native_main_menu", 0) != 0;
+}
