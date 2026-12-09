@@ -840,8 +840,8 @@ static s32 MainMenu_NativeRun(void) {
 #define NM_TOP 84.0f
 #define NM_ROW 23.0f   /* a grey item's height */
 #define NM_SEL 32.0f   /* the chosen one's */
-#define NM_ROW_Y(n) (NM_TOP + NM_ROW * (f32)(n) + ((n) > cur ? NM_SEL - NM_ROW : 0.0f))
-    selY = NM_ROW_Y(cur);
+    selY = NM_TOP;
+    for (i = 0; i < cur; i++) selY += NM_ROW;
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         extern int Port_LobbyWantsScreen(void);
@@ -910,28 +910,37 @@ static s32 MainMenu_NativeRun(void) {
         /* the heading, the dragon balls of the save */
         MainMenu_NativeText("BT4", x0, 46.0f, 11.0f, 0.0f, 0, NM_ACCENT, 0x80);
         MainMenu_NativeUpper(upper, sNmWords[lang][0], sizeof(upper));
-        MainMenu_NativeText(upper, x0, 60.0f, 5.5f, 0.0f, 0, Ps_Rgba(0x8B, 0x8B, 0x96, 0x80), 0x80);
-        for (i = 0; i < 7; i++) {
-            s32 lit = (gSaveData->unlockFlags >> i) & 1;
-            Ps_Disc(right - 22.0f - 10.0f * (f32)(6 - i), 42.0f, 3.5f, lit ? NM_ACCENT : Ps_Rgba(0x40, 0x40, 0x48, 0x80),
-                    lit ? NM_ACCENT : Ps_Rgba(0x40, 0x40, 0x48, 0x80));
+        MainMenu_NativeText(upper, x0, 62.0f, 7.0f, 0.0f, 0, Ps_Rgba(0xB0, 0xB0, 0xBC, 0x80), 0x80);
+        {
+            f32 bx = right - 24.0f;
+            for (i = 6; i >= 0; i--) { /* (right to left) */
+                s32 lit = (gSaveData->unlockFlags >> i) & 1;
+                Ps_Disc(bx, 42.0f, 5.0f, lit ? NM_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80), lit ? NM_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
+                bx -= 15.0f;
+            }
         }
 
-        /* the list */
-        selY += (NM_ROW_Y(cur) - selY) * 0.4f;
-        for (i = 0; i < count; i++) {
-            const char *n = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
-            f32 rowIn = frames < 30 ? ((f32)frames - (f32)i * 1.5f) / 14.0f : 1.0f;
-            s32 a = rowIn <= 0.0f ? 0 : rowIn >= 1.0f ? 0x80 : (s32)(128.0f * rowIn);
+        /* the list: each row's top added up from the ones above (a grey one NM_ROW high, the chosen one NM_SEL) */
+        {
+            f32 target = NM_TOP, rowTop = NM_TOP;
+            for (i = 0; i < cur; i++) target += NM_ROW;
+            selY += (target - selY) * 0.4f;
+            for (i = 0; i < count; i++) {
+                const char *label = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
+                f32 rowIn = frames < 30 ? ((f32)frames - (f32)i * 1.5f) / 14.0f : 1.0f;
+                s32 a = rowIn <= 0.0f ? 0 : rowIn >= 1.0f ? 0x80 : (s32)(128.0f * rowIn);
 
-            MainMenu_NativeUpper(upper, n, sizeof(upper));
-            if (i == cur) {
-                y = selY + 24.0f;
-                Ps_Rect(x0 + slide, y - 10.0f, x0 + slide + 16.0f, y - 8.5f, NM_ACCENT, NM_ACCENT);
-                MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 19.0f, 300.0f, 0, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), a);
-            } else {
-                y = NM_ROW_Y(i) + 16.0f;
-                MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 10.5f, 300.0f, 0, Ps_Rgba(0x8E, 0x8E, 0x9A, 0x80), a);
+                MainMenu_NativeUpper(upper, label, sizeof(upper));
+                if (i == cur) {
+                    y = selY + 24.0f;
+                    Ps_Rect(x0 + slide, y - 10.0f, x0 + slide + 16.0f, y - 8.5f, NM_ACCENT, NM_ACCENT);
+                    MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 19.0f, 300.0f, 0, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), a);
+                    rowTop += NM_SEL;
+                } else {
+                    y = rowTop + 16.0f;
+                    MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 10.5f, 300.0f, 0, Ps_Rgba(0x8E, 0x8E, 0x9A, 0x80), a);
+                    rowTop += NM_ROW;
+                }
             }
         }
 
@@ -964,7 +973,6 @@ static s32 MainMenu_NativeRun(void) {
 #undef NM_TOP
 #undef NM_ROW
 #undef NM_SEL
-#undef NM_ROW_Y
     sceGsSyncPath(0, 0);
     Dma_ResetBuffers();
     return result;
