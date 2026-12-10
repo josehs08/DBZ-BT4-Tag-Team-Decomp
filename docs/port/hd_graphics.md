@@ -71,13 +71,15 @@ textures too. Redraw an image at a higher resolution (2x, 4x...) with the same
 name and put it in `textures` (see [texture packs](texture_packs.md)). Alpha is
 saved as the console stores it (0-128 is fully transparent to fully opaque).
 
-## New main menu (test)
+## New menus (test)
 
-**F1 > UI > New main menu (test)** replaces the disc's main menu with one drawn
-by the port (src/menu/menu_a.c, `MainMenu_NativeRun`) using the art in `tbo/ui`
-and TrueType lines, sharp at any resolution. It lists the same entries and opens
-the same modes; the game's own menu is used in online sessions and when the
-option is off (`native_main_menu`, `BT3_NATIVE_MENU`).
+**F1 > UI > New menus (test)** replaces the disc's main menu and Duel menu with
+ones drawn by the port (src/menu/port_native.c for the shared look,
+`MainMenu_NativeRun` in src/menu/menu_a.c, `DuelMenu_NativeRun` in
+src/menu/menu_g_b.c) using TrueType lines, sharp at any resolution. They list
+the same entries and make the same choices; the game's own menus are used in
+online sessions and when the option is off (`native_main_menu`,
+`BT3_NATIVE_MENU`). Duel's "Battle settings" opens the disc's menu.
 
 ### Renders
 
@@ -96,5 +98,5 @@ python3 port/tools/cutout_renders.py port/build/shots/gpu_00600.ppm renders/main
 
 - Real shadow maps are not implemented: stage geometry reaches the renderer in
   screen space, without the world positions a shadow map needs.
-- Only the main menu has a native version so far; the other menus improve through textures.
+- Only the main menu and Duel have native versions so far; the other menus improve through textures.
 - A replacement piece must keep the same skinning: two bones per piece.

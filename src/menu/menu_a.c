@@ -45,6 +45,7 @@ MainMenu *gMainMenu = NULL;
 
 #include "menu/port_screen.h"
 #include "menu/tbo_art.h"
+#include "menu/port_native.h"
 extern void Flash_ClipSetCustomDraw(MFlash *,MFlashRef *,void *,void *);
 typedef struct OnlineLabelProp {
     u32 flags;f32 x,y,alpha,scaleX,scaleY,color;MFlashUv uv;
@@ -729,12 +730,7 @@ extern f32 sinf(f32 x);
 extern int Port_PageAspectMilli(void);
 
 s32 MainMenu_NativeEnabled(void) {
-    extern int Port_NativeMainMenu(void); /* port/src/gs/hd_models.c: the setting (host code: getenv's text is not
-                                             reachable from here, only whether it is set) */
-    if (getenv("BT4_RENDER_TEST") != NULL || Port_NetSession()) {
-        return 0;
-    }
-    return Port_NativeMainMenu();
+    return Nui_Enabled();
 }
 
 /* Names and lines by item (0..10, then Tenkaichi Budokai Online), in English, Spanish and Portuguese. */
@@ -769,11 +765,6 @@ static const char *const sNmWords[3][3] = { /* the title, confirm, back */
     {"Menu principal", "Escolher", "Voltar"},
 };
 
-static s32 MainMenu_NativeLang(void) { /* the game's language (the disc profile): 0 Spanish, 1 English, 2 Portuguese */
-    s32 l = Port_GameProfileLanguage();
-    return l == 0 ? 1 : l == 2 ? 2 : 0;
-}
-
 /* The mode an item opens (MainMenu_Input's switch); 0 for one that opens none. */
 static s32 MainMenu_NativeMode(s32 item) {
     static const s32 modes[11] = {6, 13, 33, 38, 0, 48, 44, 53, 60, 62, 70};
@@ -784,49 +775,17 @@ static s32 MainMenu_NativeMode(s32 item) {
     return item >= 0 && item < 11 ? modes[item] : 0;
 }
 
-/* The look (the "minimal" direction Jose chose): a dark screen with a warm glow on the right, the items as plain
-   condensed capitals in a column (the one under the cursor large and white after an accent line, the others grey),
-   the chosen mode's name very large and faint behind, the line about it at the foot. Letters are the online
-   screens' TrueType lines, drawn filled without their outline. */
-extern int PortTbo_TextIdLiteral(const char *text, int kind);
-extern int PortTbo_TextInfo(int id, int what);
-extern float Port_MenuTextNarrow(void);
+/* The look: include/menu/port_native.h (the "minimal" direction Jose chose), with the chosen mode's name very large
+   and faint behind, its render on the right and the save's dragon balls at the top. */
 extern int Port_MenuRenderSize(int n);
-#define NM_ACCENT Ps_Rgba(0xFF, 0x8A, 0x1F, 0x80)
-
-/* Capitals of UTF-8 text: a..z and the accented letters of Latin-1 (U+00E0..U+00FE but the sign of division). */
-static void MainMenu_NativeUpper(char *dst, const char *src, s32 size) {
-    s32 n = 0;
-    while (*src && n < size - 1) {
-        u8 c = (u8)*src++;
-        if (c >= 'a' && c <= 'z') c -= 0x20;
-        else if (c == 0xC3 && n < size - 2 && (u8)*src >= 0xA0 && (u8)*src <= 0xBE && (u8)*src != 0xB7) {
-            dst[n++] = (char)c; c = (u8)*src++ - 0x20;
-        }
-        dst[n++] = (char)c;
-    }
-    dst[n] = 0;
-}
-
-/* A line of letters, filled flat (no outline), its pen at x, its baseline at `base`, capitals `cap` units high,
-   squeezed to `width` when wider (0: no limit); align 0 left, 2 right. Returns its width. */
-static f32 MainMenu_NativeText(const char *str, f32 x, f32 base, f32 cap, f32 width, s32 align, u32 color, s32 alpha) {
-    s32 id = str[0] ? PortTbo_TextIdLiteral(str, 0) : -1;
-    f32 fit = 1.0f, w;
-    if (id < 0) return 0.0f;
-    w = (f32)PortTbo_TextInfo(id, 0) / 1000.0f * cap * PS_UNIT_X * Port_MenuTextNarrow();
-    if (width > 0.0f && w > width) { fit = width / w; w = width; }
-    if (align == 2) x -= w;
-    Ps_Line(id, x, base, cap, fit, color, color, color, 1, alpha);
-    return w;
-}
 
 /* The native menu's frame loop: MainMenu_Run's answer (1 a mode was chosen, 0 back to the title). */
 static s32 MainMenu_NativeRun(void) {
-    s32 items[MAINMENU_ITEM_MAX + 1], count = 0, cur = 0, i, lang = MainMenu_NativeLang();
+    s32 items[MAINMENU_ITEM_MAX + 1], count = 0, cur = 0, i, lang = Nui_Lang();
     s32 frames = 0, result = 1, leaving = 0, changed = 0;
     f32 selY;
     char upper[96];
+    const char *labels[MAINMENU_ITEM_MAX + 1];
 
     for (i = 0; i < MAINMENU_ITEM_MAX; i++) { /* (as MainMenu_Init) */
         if (i == 4 || i == MAINMENU_TBO) continue;
@@ -838,11 +797,8 @@ static s32 MainMenu_NativeRun(void) {
     for (i = 0; i < count; i++) {
         if (items[i] == gProgress->mainMenuItem) cur = i;
     }
-#define NM_TOP 84.0f
-#define NM_ROW 23.0f   /* a grey item's height */
-#define NM_SEL 32.0f   /* the chosen one's */
-    selY = NM_TOP;
-    for (i = 0; i < cur; i++) selY += NM_ROW;
+    selY = Nui_SelStart(cur);
+    for (i = 0; i < count; i++) labels[i] = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         extern int Port_LobbyWantsScreen(void);
@@ -894,18 +850,13 @@ static s32 MainMenu_NativeRun(void) {
         slide = (1.0f - in) * -40.0f;
         item = items[cur] == MAINMENU_TBO ? 11 : items[cur];
 
-        /* the ground: near black, a warm glow on the right that breathes */
-        Ps_ScreenQuad(0.0f, 0.0f, 512.0f, 0.0f, 0.0f, 448.0f, 512.0f, 448.0f,
-                      Ps_Rgba(8, 8, 12, 0x80), Ps_Rgba(8, 8, 12, 0x80), Ps_Rgba(8, 8, 12, 0x80), Ps_Rgba(8, 8, 12, 0x80));
-        t = 0.9f + 0.1f * sinf((f32)frames * 0.02f);
-        Ps_Disc(right - 150.0f, 210.0f, 250.0f * t, Ps_Rgba(0x46, 0x2A, 0x10, 0x80), Ps_Rgba(8, 8, 12, 0x00));
-        Ps_Disc(right - 150.0f, 210.0f, 120.0f * t, Ps_Rgba(0x5A, 0x34, 0x12, 0x50), Ps_Rgba(0x46, 0x2A, 0x10, 0x00));
+        Nui_Ground(frames);
 
         /* the chosen mode's name, very large and faint, behind (it comes in from the right when the cursor moves) */
         name = sNmName[lang][item];
-        MainMenu_NativeUpper(upper, name, sizeof(upper));
+        Nui_Upper(upper, name, sizeof(upper));
         t = frames - changed < 16 ? (f32)(frames - changed) / 16.0f : 1.0f;
-        MainMenu_NativeText(upper, right - 18.0f + (1.0f - t) * 24.0f, 250.0f, 64.0f, right - left - 250.0f, 2,
+        Nui_Text(upper, right - 18.0f + (1.0f - t) * 24.0f, 250.0f, 64.0f, right - left - 250.0f, 2,
                             Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), (s32)(14.0f * t));
 
         /* the chosen mode's render (renders/main_<item>.png, optional), standing on the right over the glow; it
@@ -924,55 +875,19 @@ static s32 MainMenu_NativeRun(void) {
         }
 
         /* the heading, the dragon balls of the save */
-        MainMenu_NativeText("BT4", x0, 46.0f, 11.0f, 0.0f, 0, NM_ACCENT, 0x80);
-        MainMenu_NativeUpper(upper, sNmWords[lang][0], sizeof(upper));
-        MainMenu_NativeText(upper, x0, 62.0f, 7.0f, 0.0f, 0, Ps_Rgba(0xB0, 0xB0, 0xBC, 0x80), 0x80);
+        Nui_Heading(sNmWords[lang][0], NULL);
         {
             f32 bx = right - 24.0f;
             for (i = 6; i >= 0; i--) { /* (right to left) */
                 s32 lit = (gSaveData->unlockFlags >> i) & 1;
-                Ps_Disc(bx, 42.0f, 5.0f, lit ? NM_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80), lit ? NM_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
+                Ps_Disc(bx, 42.0f, 5.0f, lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80), lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
                 bx -= 15.0f;
             }
         }
 
-        /* the list: each row's top added up from the ones above (a grey one NM_ROW high, the chosen one NM_SEL) */
-        {
-            f32 target = NM_TOP, rowTop = NM_TOP;
-            for (i = 0; i < cur; i++) target += NM_ROW;
-            selY += (target - selY) * 0.4f;
-            for (i = 0; i < count; i++) {
-                const char *label = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
-                f32 rowIn = frames < 30 ? ((f32)frames - (f32)i * 1.5f) / 14.0f : 1.0f;
-                s32 a = rowIn <= 0.0f ? 0 : rowIn >= 1.0f ? 0x80 : (s32)(128.0f * rowIn);
+        Nui_List(labels, count, cur, 0, &selY, frames, slide, 0x80);
 
-                MainMenu_NativeUpper(upper, label, sizeof(upper));
-                if (i == cur) {
-                    y = selY + 24.0f;
-                    Ps_Rect(x0 + slide, y - 10.0f, x0 + slide + 16.0f, y - 8.5f, NM_ACCENT, NM_ACCENT);
-                    MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 19.0f, 300.0f, 0, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), a);
-                    rowTop += NM_SEL;
-                } else {
-                    y = rowTop + 16.0f;
-                    MainMenu_NativeText(upper, x0 + 26.0f + slide, y, 10.5f, 300.0f, 0, Ps_Rgba(0x8E, 0x8E, 0x9A, 0x80), a);
-                    rowTop += NM_ROW;
-                }
-            }
-        }
-
-        /* the line about it, and the buttons */
-        Ps_Rect(x0, 382.0f, x0 + 28.0f, 383.2f, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30), Ps_Rgba(0xFF, 0xFF, 0xFF, 0x30));
-        MainMenu_NativeText(sNmLine[lang][item], x0, 405.0f, 9.5f, right - x0 - 200.0f, 0, Ps_Rgba(0xB9, 0xB9, 0xC4, 0x80), 0x80);
-        {
-            f32 bx = right - 22.0f, w;
-            MainMenu_NativeUpper(upper, sNmWords[lang][2], sizeof(upper));
-            w = MainMenu_NativeText(upper, bx, 422.0f, 8.0f, 0.0f, 2, Ps_Rgba(0xC8, 0xC8, 0xD2, 0x80), 0x80);
-            Ps_Button(2, bx - w - 12.0f, 417.5f, 18.0f);
-            bx -= w + 38.0f;
-            MainMenu_NativeUpper(upper, sNmWords[lang][1], sizeof(upper));
-            w = MainMenu_NativeText(upper, bx, 422.0f, 8.0f, 0.0f, 2, Ps_Rgba(0xC8, 0xC8, 0xD2, 0x80), 0x80);
-            Ps_Button(0, bx - w - 12.0f, 417.5f, 18.0f);
-        }
+        Nui_Foot(sNmLine[lang][item], sNmWords[lang][1], sNmWords[lang][2]);
         ColorFade_Draw();
         Port_MenuPage(0);
         File_Stub264D90();
@@ -986,9 +901,6 @@ static s32 MainMenu_NativeRun(void) {
             break;
         }
     }
-#undef NM_TOP
-#undef NM_ROW
-#undef NM_SEL
     sceGsSyncPath(0, 0);
     Dma_ResetBuffers();
     return result;
