@@ -58,6 +58,7 @@ typedef void GLvoid; typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; t
     X(glClearBufferfv, void, (GLenum, GLint, const GLfloat *), (GLenum, GLint, const GLfloat *)) \
     X(glGetString, const GLubyte *, (GLenum), (GLenum)) \
     X(glGetIntegerv, void, (GLenum, GLint *), (GLenum, GLint *)) \
+    X(glGetFloatv, void, (GLenum, GLfloat *), (GLenum, GLfloat *)) \
     X(glFinish, void, (void), ()) \
     X(glPixelStorei, void, (GLenum, GLint), (GLenum, GLint)) \
     X(glBlendFuncSeparate, void, (GLenum, GLenum, GLenum, GLenum), (GLenum, GLenum, GLenum, GLenum)) \
@@ -103,6 +104,7 @@ typedef void GLvoid; typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; t
     X(glGenSamplers, void, (GLsizei, GLuint *), (GLsizei, GLuint *)) \
     X(glBindSampler, void, (GLuint, GLuint), (GLuint, GLuint)) \
     X(glSamplerParameteri, void, (GLuint, GLenum, GLint), (GLuint, GLenum, GLint)) \
+    X(glSamplerParameterf, void, (GLuint, GLenum, GLfloat), (GLuint, GLenum, GLfloat)) \
     X(glGenTextures, void, (GLsizei, GLuint *), (GLsizei, GLuint *)) \
     X(glBindTexture, void, (GLenum, GLuint), (GLenum, GLuint)) \
     X(glActiveTexture, void, (GLenum), (GLenum)) \
@@ -394,6 +396,7 @@ static GLuint sMainProg[9]; /* gs.vert / vu0 / vu4 / vu6 + gs.frag; 4..7: the sa
 static GLuint sOutlineProg, sKeyProg, sDclutProg, sPresentProg;
 static GLuint sVaoGs, sVaoVu, sVboGs, sVboVu, sIboVu;
 static GLuint sSamplers[16];
+static GLfloat sAniso = 1.0f; /* anisotropic filtering of the mipmapped linear samplers (1 = off) */
 static GLuint sWhite;
 static GLuint sUboU, sUboParams;
 typedef struct GlParams { int32_t mode[4]; float misc[4], rect[4], orig[4], extra[4]; } GlParams;
@@ -689,7 +692,7 @@ static void bind_target(int i, int clear) {
     if (clear) {
         /* as the Vulkan back end clears: colour and alpha 0 (alpha 1 only with the magenta aid), the alpha byte 0 */
         float col[4] = {0.0f, 0.0f, 0.0f, 0.0f}, aux[4] = {0.0f, 0.0f, 0.0f, 0.0f}, dep = 0.0f;
-        if (getenv("BT3_GPU_MAGENTA") != NULL) { col[0] = 1.0f; col[2] = 1.0f; col[3] = 1.0f; }
+        if (getenv("BT3_GPU_MAGENTA") != NULL || GsDraw_Cutout()) { col[0] = 1.0f; col[2] = 1.0f; col[3] = 1.0f; }
         glDisable(GL_SCISSOR_TEST);
         /* a clear obeys the write masks of the draw before it: open them (the caller sets its pipeline again) */
         if (sHasIndexed) { glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); }
@@ -919,6 +922,15 @@ static int gl_init_api(int api) {
     glBufferData(GL_UNIFORM_BUFFER, 80, NULL, GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, sUboParams);
 
+    {   /* anisotropic filtering (gs_gpu.c has the reasons): EXT/ARB_texture_filter_anisotropic, core in GL 4.6 */
+        GLfloat most = 1.0f;
+        if (GsDraw_Anisotropy() > 1 && (SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic") ||
+                                        SDL_GL_ExtensionSupported("GL_ARB_texture_filter_anisotropic"))) {
+            glGetFloatv(0x84FF, &most); /* GL_MAX_TEXTURE_MAX_ANISOTROPY */
+            if (most > (GLfloat)GsDraw_Anisotropy()) most = (GLfloat)GsDraw_Anisotropy();
+        }
+        sAniso = most;
+    }
     for (i = 0; i < 16; i++) {
         int lin = (i & 1) != 0;
         glGenSamplers(1, &sSamplers[i]);
@@ -927,6 +939,7 @@ static int gl_init_api(int api) {
         glSamplerParameteri(sSamplers[i], GL_TEXTURE_MIN_FILTER, (i & 8) ? GL_LINEAR_MIPMAP_LINEAR : (lin ? GL_LINEAR : GL_NEAREST));
         glSamplerParameteri(sSamplers[i], GL_TEXTURE_WRAP_S, (i & 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT);
         glSamplerParameteri(sSamplers[i], GL_TEXTURE_WRAP_T, (i & 4) ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        if ((i & 9) == 9 && sAniso > 1.0f) glSamplerParameterf(sSamplers[i], 0x84FE, sAniso); /* GL_TEXTURE_MAX_ANISOTROPY */
     }
     glGenTextures(1, &sWhite);
     glBindTexture(GL_TEXTURE_2D, sWhite);

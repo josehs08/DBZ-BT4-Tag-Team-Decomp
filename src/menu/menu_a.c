@@ -45,6 +45,7 @@ MainMenu *gMainMenu = NULL;
 
 #include "menu/port_screen.h"
 #include "menu/tbo_art.h"
+#include "menu/port_native.h"
 extern void Flash_ClipSetCustomDraw(MFlash *,MFlashRef *,void *,void *);
 typedef struct OnlineLabelProp {
     u32 flags;f32 x,y,alpha,scaleX,scaleY,color;MFlashUv uv;
@@ -715,6 +716,197 @@ void MainMenu_Input(s32 *result) {
     }
 }
 
+#ifdef PORT
+/*
+ * PC only: a main menu of the port's own, drawn with the kit of the port's screens (menu/port_screen.c: the pictures
+ * of tbo/ui and lines in a TrueType font, sharp at any resolution) in place of the disc's movie. Optional: the PC
+ * setting "native_main_menu" (F1 > Interface), BT3_NATIVE_MENU wins; off in the render tests and in an online
+ * session. It lists the same items as MainMenu_Init and makes the same choices as MainMenu_Input (the mode, the
+ * item remembered, the save's count), so everything after it is the game's own.
+ */
+extern int Port_Setting(const char *name, int def);
+extern void PortOnline_Raw(int on);
+extern f32 sinf(f32 x);
+extern int Port_PageAspectMilli(void);
+
+s32 MainMenu_NativeEnabled(void) {
+    return Nui_Enabled();
+}
+
+/* Names and lines by item (0..10, then Tenkaichi Budokai Online), in English, Spanish and Portuguese. */
+static const char *const sNmName[3][12] = {
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duel", "Dragon Net Battle", "Evolution Z",
+     "Ultimate Training", "Data Center", "Character Reference", "Options", "Shenron", "Tenkaichi Budokai Online"},
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Dragon Net Battle", "Evolution Z",
+     "Entrenamiento definitivo", "Centro de datos", "Referencia de personajes", "Opciones", "Shenlong", "Tenkaichi Budokai Online"},
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Dragon Net Battle", "Evolution Z",
+     "Treinamento definitivo", "Central de dados", "Refer\xC3\xAAncia de personagens", "Op\xC3\xA7\xC3\xB5" "es", "Shenlong", "Tenkaichi Budokai Online"},
+};
+static const char *const sNmLine[3][12] = {
+    {"Relive the story of Dragon Ball, battle by battle.", "Missions, sim battles and survival challenges.",
+     "Win the tournaments and climb the ranks.", "Free battles against the CPU or a friend.", "Online battles.",
+     "Customise your fighters with Z items.", "Learn the controls and master every technique.",
+     "Records, music and everything you have collected.", "Each fighter's story and profile.",
+     "Game settings and saving.", "Make a wish to the eternal dragon.", "Online rooms, quick matches, tag teams and tournaments."},
+    {"Revive la historia de Dragon Ball combate a combate.", "Misiones, combates simulados y desaf\xC3\xADos de supervivencia.",
+     "Gana los torneos y sube de nivel.", "Combates libres contra la CPU o un amigo.", "Combates en l\xC3\xADnea.",
+     "Personaliza a tus luchadores con objetos Z.", "Aprende los controles y domina cada t\xC3\xA9" "cnica.",
+     "R\xC3\xA9" "cords, m\xC3\xBAsica y todo lo que has conseguido.", "La historia y el perfil de cada luchador.",
+     "Ajustes del juego y guardado.", "P\xC3\xAD" "dele un deseo al drag\xC3\xB3n eterno.", "Salas en l\xC3\xADnea, partidas r\xC3\xA1pidas, equipos y torneos."},
+    {"Reviva a hist\xC3\xB3ria de Dragon Ball luta a luta.", "Miss\xC3\xB5" "es, lutas simuladas e desafios de sobreviv\xC3\xAAncia.",
+     "Ven\xC3\xA7" "a os torneios e suba de n\xC3\xADvel.", "Lutas livres contra a CPU ou um amigo.", "Lutas online.",
+     "Personalize seus lutadores com itens Z.", "Aprenda os controles e domine cada t\xC3\xA9" "cnica.",
+     "Recordes, m\xC3\xBAsicas e tudo o que voc\xC3\xAA conquistou.", "A hist\xC3\xB3ria e o perfil de cada lutador.",
+     "Configura\xC3\xA7\xC3\xB5" "es do jogo e salvamento.", "Fa\xC3\xA7" "a um pedido ao drag\xC3\xA3o eterno.", "Salas online, partidas r\xC3\xA1pidas, equipes e torneios."},
+};
+static const char *const sNmWords[3][3] = { /* the title, confirm, back */
+    {"Main Menu", "Enter", "Back"},
+    {"Men\xC3\xBA principal", "Elegir", "Volver"},
+    {"Menu principal", "Escolher", "Voltar"},
+};
+
+/* The mode an item opens (MainMenu_Input's switch); 0 for one that opens none. */
+static s32 MainMenu_NativeMode(s32 item) {
+    static const s32 modes[11] = {6, 13, 33, 38, 0, 48, 44, 53, 60, 62, 70};
+    if (item == MAINMENU_TBO) {
+        gPortScreen = PORT_SCREEN_TBO;
+        return MPROG_MODE_PORT_SCREEN;
+    }
+    return item >= 0 && item < 11 ? modes[item] : 0;
+}
+
+/* The look: include/menu/port_native.h (the "minimal" direction Jose chose), with the chosen mode's name very large
+   and faint behind, its render on the right and the save's dragon balls at the top. */
+extern int Port_MenuRenderSize(int n);
+
+/* The native menu's frame loop: MainMenu_Run's answer (1 a mode was chosen, 0 back to the title). */
+static s32 MainMenu_NativeRun(void) {
+    s32 items[MAINMENU_ITEM_MAX + 1], count = 0, cur = 0, i, lang = Nui_Lang();
+    s32 frames = 0, result = 1, leaving = 0, changed = 0;
+    f32 selY;
+    char upper[96];
+    const char *labels[MAINMENU_ITEM_MAX + 1];
+
+    for (i = 0; i < MAINMENU_ITEM_MAX; i++) { /* (as MainMenu_Init) */
+        if (i == 4 || i == MAINMENU_TBO) continue;
+        if (i == 10 && (gSaveData->unlockFlags & 0x7F) != 0x7F) continue;
+        items[count++] = i;
+        if (i == 3) items[count++] = MAINMENU_TBO;
+    }
+    if (gProgress->mainMenuItem == 4) gProgress->mainMenuItem = MAINMENU_TBO;
+    for (i = 0; i < count; i++) {
+        if (items[i] == gProgress->mainMenuItem) cur = i;
+    }
+    selY = Nui_SelStart(cur);
+    for (i = 0; i < count; i++) labels[i] = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
+    ColorFade_StartIn(0, 0, 0, 0x14);
+    while (1) {
+        extern int Port_LobbyWantsScreen(void);
+        s32 live, mode, item;
+        f32 in, slide, left, right, x0, y, t;
+        const char *name;
+
+        Gfx_BeginFrame();
+        Pad_Update();
+        Snd_Update();
+        ColorFade_Update();
+        live = !leaving && ColorFade_IsInDone();
+        if (live && Port_LobbyWantsScreen()) { /* (as MainMenu_Input: a lobby's screen, in Tenkaichi Budokai Online) */
+            gPortScreen = PORT_SCREEN_TBO;
+            gProgress->mode = MPROG_MODE_PORT_SCREEN;
+            leaving = 1;
+            ColorFade_StartOut(0, 0, 0, 0x14);
+        } else if (live) {
+            if (gPad[0].gameRepeat & (PADG_UP | PADG_DOWN)) {
+                cur = (cur + ((gPad[0].gameRepeat & PADG_UP) ? count - 1 : 1)) % count;
+                changed = frames;
+                Snd_PlaySe(1, 0);
+            } else if (gPad[0].gamePressed & PADG_CROSS) {
+                mode = MainMenu_NativeMode(items[cur]);
+                if (mode != 0) {
+                    gProgress->mode = mode;
+                    gProgress->mainMenuItem = items[cur];
+                    MAINMENU_COUNT();
+                    leaving = 1;
+                    ColorFade_StartOut(0, 0, 0, 0x14);
+                    Snd_PlaySe(1, 1);
+                }
+            } else if (gPad[0].gamePressed & PADG_TRIANGLE) {
+                result = 0;
+                leaving = 1;
+                ColorFade_StartOut(0, 0, 0, 0x14);
+                Snd_PlaySe(1, 2);
+            }
+        }
+
+        Port_MenuPage(52); /* (as the online screens: widescreen menus) */
+        Ps_PageSet();
+        Ps_SetShift(0);
+        left = Ps_Left();
+        right = 512.0f - left;
+        x0 = left + (right - left) * 0.075f;
+        in = frames < 24 ? (f32)frames / 24.0f : 1.0f;
+        in = 1.0f - (1.0f - in) * (1.0f - in);
+        slide = (1.0f - in) * -40.0f;
+        item = items[cur] == MAINMENU_TBO ? 11 : items[cur];
+
+        Nui_Ground(frames);
+
+        /* the chosen mode's name, very large and faint, behind (it comes in from the right when the cursor moves) */
+        name = sNmName[lang][item];
+        Nui_Upper(upper, name, sizeof(upper));
+        t = frames - changed < 16 ? (f32)(frames - changed) / 16.0f : 1.0f;
+        Nui_Text(upper, right - 18.0f + (1.0f - t) * 24.0f, 250.0f, 64.0f, right - left - 250.0f, 2,
+                            Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), (s32)(14.0f * t));
+
+        /* the chosen mode's render (renders/main_<item>.png, optional), standing on the right over the glow; it
+           slides in and fades up when the cursor moves */
+        {
+            s32 size = Port_MenuRenderSize(item);
+            if (size != 0) {
+                /* between the dragon balls (y 50) and the line above the prompts (y 376), off the right edge */
+                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 310.0f, w, cx, feet = 372.0f;
+                w = h * pw / ph * 0.857f;
+                if (w > (right - left) * 0.42f) { h *= (right - left) * 0.42f / w; w = (right - left) * 0.42f; }
+                cx = right - 70.0f - w * 0.5f + (1.0f - t) * 30.0f;
+                Ps_Sprite(TBO_RENDER_BASE + item, cx - w * 0.5f, feet - h, cx + w * 0.5f, feet,
+                          0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, (s32)(128.0f * t * in));
+            }
+        }
+
+        /* the heading, the dragon balls of the save */
+        Nui_Heading(sNmWords[lang][0], NULL);
+        {
+            f32 bx = right - 24.0f;
+            for (i = 6; i >= 0; i--) { /* (right to left) */
+                s32 lit = (gSaveData->unlockFlags >> i) & 1;
+                Ps_Disc(bx, 42.0f, 5.0f, lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80), lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
+                bx -= 15.0f;
+            }
+        }
+
+        Nui_List(labels, count, cur, 0, &selY, frames, slide, 0x80);
+
+        Nui_Foot(sNmLine[lang][item], sNmWords[lang][1], sNmWords[lang][2]);
+        ColorFade_Draw();
+        Port_MenuPage(0);
+        File_Stub264D90();
+        Gfx_EndFrame(1);
+        Dma_Flush();
+        frames++;
+        if (leaving && ColorFade_IsFadingOut()) {
+            Bgm_FadeOutStep();
+        }
+        if (leaving && ColorFade_IsOutDone()) {
+            break;
+        }
+    }
+    sceGsSyncPath(0, 0);
+    Dma_ResetBuffers();
+    return result;
+}
+#endif
+
 /* The main menu's own frame loop. Returns 1 when a mode was chosen (gProgress->mode is set), 0 on cancel. */
 s32 MainMenu_Run(s32 section) {
     s32 result = 1;
@@ -722,6 +914,9 @@ s32 MainMenu_Run(s32 section) {
 #ifdef PORT
     if (Port_NetSession()) {
         Port_NetLeave(); /* an online session lives in the versus mode: back at the main menu it is over (no return) */
+    }
+    if (MainMenu_NativeEnabled()) {
+        return MainMenu_NativeRun();
     }
 #endif
     MainMenu_Init(section);

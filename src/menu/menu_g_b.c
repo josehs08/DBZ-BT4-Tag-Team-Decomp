@@ -20,6 +20,184 @@ extern s32 TeamSel_Run(s32 section);  /* 0x351508: team character select (team a
 
 s32 Duel_Mode41(s32 arg);
 
+
+#ifdef PORT
+/*
+ * PC only: a duel menu of the port's own (include/menu/port_native.h), in place of the disc's movie when the native
+ * menus are on (never online). The same three choices as DuelMenu_Input: who fights (1P vs CPU, 1P vs 2P, CPU vs CPU),
+ * the kind of battle (single, team, DP) and, for a DP battle, the points limit; they are written where DuelMenu_Run
+ * writes them, so the character selects that follow are the game's own. "Battle settings" opens the disc's menu,
+ * which has the rules, stage and music.
+ */
+#include "sys/pad.h"
+#include "menu/port_screen.h"
+#include "menu/port_native.h"
+#include "menu/tbo_art.h"
+extern void Port_MenuPage(int screen);
+extern int Port_MenuRenderSize(int n);
+
+static const char *const sDnTitle[3] = {"Duel", "Duelo", "Duelo"};
+static const char *const sDnTop[3][4] = {
+    {"1P vs CPU", "1P vs 2P", "CPU vs CPU", "Battle settings"},
+    {"1P vs CPU", "1P vs 2P", "CPU vs CPU", "Ajustes de combate"},
+    {"1P vs CPU", "1P vs 2P", "CPU vs CPU", "Ajustes de luta"},
+};
+static const char *const sDnTopLine[3][5] = {
+    {"Fight the computer.", "Fight a friend with a second controller.", "Watch two CPU fighters battle.",
+     "Rules, stage and music of the duels.", "No second controller is connected."},
+    {"Lucha contra la CPU.", "Lucha contra un amigo con un segundo mando.", "Mira c\xC3\xB3mo luchan dos personajes de la CPU.",
+     "Reglas, escenario y m\xC3\xBAsica de los duelos.", "No hay un segundo mando conectado."},
+    {"Lute contra a CPU.", "Lute contra um amigo com um segundo controle.", "Assista a uma luta entre dois lutadores da CPU.",
+     "Regras, cen\xC3\xA1rio e m\xC3\xBAsica dos duelos.", "Nenhum segundo controle est\xC3\xA1 conectado."},
+};
+static const char *const sDnType[3][3] = {
+    {"Single battle", "Team battle", "DP battle"},
+    {"Combate individual", "Combate por equipos", "Combate DP"},
+    {"Luta individual", "Luta em equipe", "Luta DP"},
+};
+static const char *const sDnTypeLine[3][3] = {
+    {"One fighter each.", "Up to five fighters each.", "Teams built within a points limit."},
+    {"Un luchador por bando.", "Hasta cinco luchadores por bando.", "Equipos formados con un l\xC3\xADmite de puntos."},
+    {"Um lutador para cada lado.", "At\xC3\xA9 cinco lutadores para cada lado.", "Equipes montadas com um limite de pontos."},
+};
+static const char *const sDnDp[3] = {"DP 10", "DP 15", "DP 20"};
+static const char *const sDnDpLine[3][3] = {
+    {"Up to 10 points per team.", "Up to 15 points per team.", "Up to 20 points per team."},
+    {"Hasta 10 puntos por equipo.", "Hasta 15 puntos por equipo.", "Hasta 20 puntos por equipo."},
+    {"At\xC3\xA9 10 pontos por equipe.", "At\xC3\xA9 15 pontos por equipe.", "At\xC3\xA9 20 pontos por equipe."},
+};
+static const char *const sDnWords[3][2] = {{"Enter", "Back"}, {"Elegir", "Volver"}, {"Escolher", "Voltar"}};
+
+/* 1 a battle was chosen (DUEL_PROG is set), 0 back to the main menu, 2 the disc's menu is wanted (settings). */
+static s32 DuelMenu_NativeRun(void) {
+    s32 lang = Nui_Lang(), level = 0, frames = 0, changed = 0, leaving = 0, result = 1, i;
+    s32 sel[3];
+    f32 selY;
+
+    sel[0] = DUEL_PROG->versus >= 0 && DUEL_PROG->versus < 4 ? DUEL_PROG->versus : 0;
+    sel[1] = DUEL_PROG->battleType >= 0 && DUEL_PROG->battleType < 3 ? DUEL_PROG->battleType : 0;
+    sel[2] = DUEL_PROG->dpLimit >= 0 && DUEL_PROG->dpLimit < 3 ? DUEL_PROG->dpLimit : 0;
+    selY = Nui_SelStart(sel[0]);
+    ColorFade_StartIn(0, 0, 0, 0x14);
+    while (1) {
+        s32 noPad2 = gPad[1].status == 0xFF, count = level == 0 ? 4 : 3, cur = sel[level];
+        u32 dim = level == 0 && noPad2 ? 2u : 0u;
+        const char *const *labels = level == 0 ? sDnTop[lang] : level == 1 ? sDnType[lang] : sDnDp;
+        const char *line, *crumb;
+        f32 in, slide, t, right;
+
+        Gfx_BeginFrame();
+        Pad_Update();
+        Snd_Update();
+        ColorFade_Update();
+        if (!leaving && ColorFade_IsInDone()) {
+            if (gPad[0].gameRepeat & (PADG_UP | PADG_DOWN)) {
+                s32 step = (gPad[0].gameRepeat & PADG_UP) ? count - 1 : 1;
+                cur = (cur + step) % count;
+                if (level == 0 && noPad2 && cur == 1) cur = (cur + step) % count; /* (as DuelMenu_Input: skipped) */
+                sel[level] = cur;
+                changed = frames;
+                Snd_PlaySe(1, 0);
+            } else if (gPad[0].gamePressed & PADG_CROSS) {
+                if (level == 0 && cur == 3) {
+                    result = 2;
+                    leaving = 1;
+                    ColorFade_StartOut(0, 0, 0, 0x14);
+                    Snd_PlaySe(1, 1);
+                } else if (sel[0] == 1 && noPad2) {
+                    Snd_PlaySe(1, 7);
+                } else if (level == 0 || (level == 1 && cur == 2)) {
+                    level++;
+                    selY = Nui_SelStart(sel[level]);
+                    changed = frames;
+                    Snd_PlaySe(1, 1);
+                } else {
+                    DUEL_PROG->versus = sel[0];
+                    DUEL_PROG->battleType = sel[1];
+                    DUEL_PROG->dpLimit = sel[2];
+                    leaving = 1;
+                    ColorFade_StartOut(0, 0, 0, 0x14);
+                    Snd_PlaySe(1, 1);
+                }
+            } else if (gPad[0].gamePressed & PADG_TRIANGLE) {
+                if (level > 0) {
+                    level--;
+                    selY = Nui_SelStart(sel[level]);
+                    changed = frames;
+                } else {
+                    result = 0;
+                    leaving = 1;
+                    ColorFade_StartOut(0, 0, 0, 0x14);
+                }
+                Snd_PlaySe(1, 2);
+            }
+        }
+        count = level == 0 ? 4 : 3;
+        cur = sel[level];
+        dim = level == 0 && noPad2 ? 2u : 0u;
+        labels = level == 0 ? sDnTop[lang] : level == 1 ? sDnType[lang] : sDnDp;
+        line = level == 0 ? (cur == 1 && noPad2 ? sDnTopLine[lang][4] : sDnTopLine[lang][cur])
+             : level == 1 ? sDnTypeLine[lang][cur] : sDnDpLine[lang][cur];
+        crumb = level == 0 ? NULL : level == 1 ? sDnTop[lang][sel[0]] : sDnType[lang][2];
+
+        Port_MenuPage(52); /* (as the online screens: widescreen menus) */
+        Ps_PageSet();
+        Ps_SetShift(0);
+        right = Nui_Right();
+        t = frames - changed < 14 ? (f32)(frames - changed) / 14.0f : 1.0f;
+        in = 1.0f - (1.0f - t) * (1.0f - t);
+        slide = (1.0f - in) * -30.0f;
+        Nui_Ground(frames);
+        {   /* the duel's render (renders/main_3.png, as on the main menu), on the right */
+            s32 size = Port_MenuRenderSize(3);
+            f32 a = frames < 20 ? (f32)frames / 20.0f : 1.0f;
+            if (size != 0) {
+                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 310.0f, w, cx, feet = 372.0f;
+                w = h * pw / ph * 0.857f;
+                if (w > (right - Ps_Left()) * 0.42f) { h *= (right - Ps_Left()) * 0.42f / w; w = (right - Ps_Left()) * 0.42f; }
+                cx = right - 70.0f - w * 0.5f;
+                Ps_Sprite(TBO_RENDER_BASE + 3, cx - w * 0.5f, feet - h, cx + w * 0.5f, feet, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN,
+                          (s32)(128.0f * a));
+            }
+        }
+        Nui_Heading(sDnTitle[lang], crumb);
+        for (i = 0; i < 3 && level > 0; i++) { /* (the steps: a dot per level, the current one lit) */
+            Ps_Disc(right - 24.0f - 15.0f * (f32)(2 - i), 42.0f, 4.0f, i <= level ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80),
+                    i <= level ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
+        }
+        Nui_List(labels, count, cur, dim, &selY, frames, slide, 0x80);
+        Nui_Foot(line, sDnWords[lang][0], sDnWords[lang][1]);
+        ColorFade_Draw();
+        Port_MenuPage(0);
+        File_Stub264D90();
+        Gfx_EndFrame(1);
+        Dma_Flush();
+        frames++;
+        if (leaving && ColorFade_IsFadingOut() && result != 2) {
+            Bgm_FadeOutStep();
+        }
+        if (leaving && ColorFade_IsOutDone()) {
+            break;
+        }
+    }
+    sceGsSyncPath(0, 0);
+    Dma_ResetBuffers();
+    return result;
+}
+
+/* The duel menu: the port's own when the native menus are on, the disc's otherwise (and for the settings). */
+static s32 DuelMenu_Choose(void) {
+    if (Nui_Enabled()) {
+        s32 r = DuelMenu_NativeRun();
+        if (r != 2) {
+            return r;
+        }
+        DUEL_PROG->versus = 3; /* (the disc's menu opens on "settings") */
+    }
+    return DuelMenu_Run(1);
+}
+#endif
+
 /* Runs the duel mode's screens until one of them leaves the mode. */
 s32 Duel_Main(void) {
     s32 bgm = 0;
@@ -36,7 +214,11 @@ s32 Duel_Main(void) {
                 bgm = 1;
                 Bgm_Play(DUEL_BGM);
             }
+#ifdef PORT
+            if (DuelMenu_Choose()) {
+#else
             if (DuelMenu_Run(1)) {
+#endif
                 Adx_StopAll();
                 gProgress->mode = DUEL_PROG->battleType ? 40 : 39;
             } else {

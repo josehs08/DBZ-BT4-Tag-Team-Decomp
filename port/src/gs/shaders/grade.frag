@@ -9,6 +9,8 @@
 //     it, a fighter) takes its colour and some of its light. The far background behind it does not.
 //   - Balance: part of the scene's own colour cast taken out (its average, followed slowly: avg.frag), so a warm
 //     stage does not go orange and the look stays neutral and clean, as in the anime.
+//   - Sharpening (PC setting "sharpen", not a mod): contrast-adaptive sharpening in the manner of AMD's FidelityFX CAS,
+//     first, so the passes below work on the sharpened picture. Edges already at full contrast are left alone.
 //   - Vivid colours: livelier colours (the dull ones more than the strong; orange and skin tones less, so warm
 //     stages and faces do not burn), a little more contrast, the shadows a touch cool.
 layout(location = 0) in vec2 vUv;
@@ -22,6 +24,7 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 o; // x: ambient shadow strength 0..1, y: its radius in uv across, z: the same down, w: debug (1 shadow, 2 depth)
     vec4 q; // x: the depth buffer's maximum / 65536, y: balance strength, z: energy light strength, w: number of lights
     vec4 L[32]; // per light: (x, y, reach, depth) in GS pixels and the game's depth / 65536, then (r, g, b, strength)
+    vec4 s;     // x: sharpening 0..1 (0 off)
 } p;
 
 const vec3 kLum = vec3(0.2126, 0.7152, 0.0722);
@@ -32,6 +35,16 @@ float far_of(vec2 uv) { // distance from the camera, as a fraction of the game's
 
 void main() {
     vec3 c0 = textureLod(src, vUv, 0.0).rgb, c = c0;
+    if (p.s.x > 0.0) {
+        // the four neighbours of this output pixel; their range sets how much may be added without ringing
+        ivec2 at = ivec2(vUv * vec2(textureSize(src, 0)));
+        vec3 n0 = texelFetch(src, at + ivec2(0, -1), 0).rgb, n1 = texelFetch(src, at + ivec2(-1, 0), 0).rgb;
+        vec3 n2 = texelFetch(src, at + ivec2(1, 0), 0).rgb, n3 = texelFetch(src, at + ivec2(0, 1), 0).rgb;
+        vec3 lo = min(c, min(min(n0, n1), min(n2, n3))), hi = max(c, max(max(n0, n1), max(n2, n3)));
+        vec3 amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(1.0 / 256.0)), 0.0, 1.0));
+        vec3 wt = amp * (-1.0 / mix(8.0, 5.0, clamp(p.s.x, 0.0, 1.0)));
+        c = clamp((c + (n0 + n1 + n2 + n3) * wt) / (1.0 + 4.0 * wt), 0.0, 1.0);
+    }
     float ao = 1.0;
     if (p.o.x > 0.0) {
         float here = far_of(vUv);

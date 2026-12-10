@@ -34,11 +34,21 @@
 #include "menu_wide_layout.h"
 #include "menu_panel_layout.h"
 static uint32_t sPresentationObject;
+
+/* BT4_CUTOUT=1 (a tool for making the native main menu's renders, port/tools/cutout_renders.py): only the
+   fighters are drawn, over a frame cleared to magenta every frame; no stage, objects, effects, 2D or HUD. A
+   screenshot (BT3_SHOT) then keys the magenta out. Never on unless asked: nothing else reads it. */
+int GsDraw_Cutout(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("BT4_CUTOUT") != NULL && atoi(getenv("BT4_CUTOUT")) != 0;
+    return on;
+}
 #include "ui.h"         /* PortVideo and the window helpers */
 #include "gs_texpack.h" /* texture packs (replacement textures) */
 #include "menu_text.h"  /* editable labels in the original menu texture slots */
 #include "menu_labels.h"      /* European menu art and native language selector pictures */
 #include "mods.h"             /* the look script mods ask for (bt3.look) */
+#include "hd_models.h"        /* HD models: replacement pieces, glTF export */
 #include <math.h>
 
 /* Stage-name overlay: defined here (C) so both the renderer (gs_gpu.c) and the game's menu (menu_c_e.c) can
@@ -166,6 +176,31 @@ int gsTexCount;
 unsigned gsFxOff;
 static int sPerformanceMode;
 int GsDraw_PerformanceMode(void) { return sPerformanceMode; }
+/* Anisotropic filtering of a texture pack's textures on 3D geometry (gs_gpu.c, gs_gl.c): 1 off, else 2, 4, 8 or 16
+   samples. BT3_ANISO wins over the setting "anisotropy" (default 16). Read once: the samplers are made when the
+   renderer starts, so a change takes effect at the next start. Off in performance mode. Only the picture changes. */
+/* Sharpening of the fight's picture before its HUD (shaders/grade.frag, contrast-adaptive): the setting "sharpen",
+   0..100 percent (BT3_SHARPEN wins). 0, the default, keeps the picture as it was. Vulkan, DirectX 12 and Metal only
+   (the grade pass of the SDL GPU back end); not in performance mode. Read every frame: the slider applies at once. */
+int gsSharpen = -1;
+int GsDraw_Sharpen(void) {
+    if (gsSharpen < 0) {
+        const char *env = getenv("BT3_SHARPEN");
+        gsSharpen = env != NULL ? atoi(env) : Port_Setting("sharpen", 0);
+        gsSharpen = gsSharpen < 0 ? 0 : gsSharpen > 100 ? 100 : gsSharpen;
+    }
+    return sPerformanceMode ? 0 : gsSharpen;
+}
+int GsDraw_Anisotropy(void) {
+    static int value;
+    if (value == 0) {
+        const char *env = getenv("BT3_ANISO");
+        int n = env != NULL ? atoi(env) : Port_Setting("anisotropy", 16), level = 1;
+        while (level < 16 && level * 2 <= n) level *= 2;
+        value = sPerformanceMode ? 1 : level;
+    }
+    return value;
+}
 int gsGlowPercent = GLOW_DEFAULT;
 int gsGlarePercent = GLOW_DEFAULT;
 int gsSharpBlur = 1; /* the setting "Sharp stage blur" (sharp_blur): see draw_state */
@@ -278,6 +313,10 @@ void GsGpu_ListStart(void) {
     texture_cache_trim();
     menu_hd_trim(0);
     sMenuFree = 0;
+    if (GsDraw_Cutout() && gGsMainFbp >= 0) { /* (BT4_CUTOUT: the frame starts magenta and at the far depth) */
+        int t = GsDraw_TargetGet((uint32_t)gGsMainFbp, 0);
+        if (t >= 0) gsTargets[t].cleared = 0;
+    }
     gDrawStartNs = SDL_GetTicksNS(); /* (gs_gpu.c's clock, where it is compared) */
     gDrawTexNs = gDrawPipeNs = gDrawUpBytes = gDrawImgNs = gDrawLookNs = gDrawVuNs = gDrawXferNs = 0;
     gDrawNewTex = gDrawImgMade = gDrawImgFreed = gDrawImgPooled = 0;
@@ -487,6 +526,36 @@ static GsTex sTboTex[TBO_ART_COUNT];
 static unsigned char sTboMissing[TBO_ART_COUNT]; /* not found or not readable: not looked for again */
 static GsTex sLangTex[3];
 static unsigned char sLangMissing[3];
+static GsTex sRenderTex[TBO_RENDER_COUNT];
+static unsigned char sRenderMissing[TBO_RENDER_COUNT];
+static uint32_t sRenderSize[TBO_RENDER_COUNT]; /* width << 16 | height, once read */
+
+/* renders/main_<n>.png next to the program (then in the current directory) */
+static SDL_Surface *render_png(int n, char *path, size_t size) {
+    const char *base = SDL_GetBasePath();
+    SDL_Surface *png;
+    snprintf(path, size, "%srenders/main_%d.png", base != NULL ? base : "", n);
+    png = SDL_LoadPNG(path);
+    if (png == NULL) {
+        snprintf(path, size, "renders/main_%d.png", n);
+        png = SDL_LoadPNG(path);
+    }
+    return png;
+}
+
+/* The size of the native main menu's render n (width << 16 | height), 0 without one. Read once. */
+int Port_MenuRenderSize(int n) {
+    char path[1024];
+    SDL_Surface *png;
+    if (n < 0 || n >= TBO_RENDER_COUNT || sRenderMissing[n]) return 0;
+    if (sRenderSize[n] == 0) {
+        png = render_png(n, path, sizeof(path));
+        if (png == NULL) { sRenderMissing[n] = 1; return 0; }
+        sRenderSize[n] = ((uint32_t)png->w << 16) | ((uint32_t)png->h & 0xFFFF);
+        SDL_DestroySurface(png);
+    }
+    return (int)sRenderSize[n];
+}
 
 /* Makes a texture of RGBA pixels (the GS's alpha) with its smaller copies, each half the one before, averaged by
    2 x 2: these pictures are mostly shown smaller than they are (letters, the crest), and one sample of the full
@@ -600,6 +669,7 @@ static GsTex tbo_texture(uint32_t id) {
     GsTex *cached;
     unsigned char *missing;
     int languageArt = id >= TBO_LANG_BG && id <= TBO_LANG_ARROW_RIGHT;
+    int renderArt = id >= TBO_RENDER_BASE && id < TBO_RENDER_BASE + TBO_RENDER_COUNT;
 
     if(id==TBO_MAIN_ONLINE_OFF||id==TBO_MAIN_ONLINE_ON){
         static GsTex lettering[2];static int tried;
@@ -618,11 +688,11 @@ static GsTex tbo_texture(uint32_t id) {
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
     }
-    if (id >= TBO_ART_COUNT && !languageArt) {
+    if (id >= TBO_ART_COUNT && !languageArt && !renderArt) {
         return gsWhite;
     }
-    cached = languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
-    missing = languageArt ? &sLangMissing[id - TBO_LANG_BG] : &sTboMissing[id];
+    cached = renderArt ? &sRenderTex[id - TBO_RENDER_BASE] : languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
+    missing = renderArt ? &sRenderMissing[id - TBO_RENDER_BASE] : languageArt ? &sLangMissing[id - TBO_LANG_BG] : &sTboMissing[id];
     if (*missing) return gsWhite;
     if (*cached != 0) {
         return *cached;
@@ -630,7 +700,9 @@ static GsTex tbo_texture(uint32_t id) {
     if (sBackend->texSlotsLeft() <= 0) {
         return gsWhite; /* (no room this frame: the next one tries again) */
     }
-    if (languageArt) {
+    if (renderArt) {
+        png = render_png((int)(id - TBO_RENDER_BASE), path, sizeof(path));
+    } else if (languageArt) {
         if (MenuLabels_LanguageArtPixels((int)id, &native, &nativeW, &nativeH)) {
             w = (uint32_t)nativeW;
             h = (uint32_t)nativeH;
@@ -1005,6 +1077,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     int selectedFont = 0;
     uint64_t hdKey = 0;
 
+    if (HdModels_Capturing()) HdModels_CaptureTexture(t0); /* (the texture export: menus, HUD and effects for a pack) */
     if (tw > 1024) { tw = 1024; }
     if (th > 1024) { th = 1024; }
     rw = tw; rh = th;
@@ -1937,6 +2010,7 @@ extern int PortHud_Hidden(void);
 static int sHudScope;
 extern int Mods_HudHidden(void);
 void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
+    if (GsDraw_Cutout()) return; /* (only the fighters) */
     if(presentation_hud() && PortHud_Hidden())return;
     if(sHudScope && (sHudScope & Mods_HudHidden()))return;
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
@@ -2359,6 +2433,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
    as floats, a slot the original fills with s, t). A flagged vertex means: the triangle that ends here is not
    drawn (it only joins two real triangles of the strip). */
 void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *consts) {
+    if (GsDraw_Cutout()) return; /* (only the fighters) */
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2423,6 +2498,7 @@ void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *
 /* Vertex program 4 as a shader: one strip of stage geometry (see shaders/vu4.vert). Vertices: position, colour
    (0..255 floats), texture coordinates, 48 bytes; the screen matrix is VU memory 0..3. */
 void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *consts) {
+    if (GsDraw_Cutout()) return; /* (only the fighters) */
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2430,9 +2506,15 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     GsDraw d, *last;
     float us, vs;
     uint32_t i, k;
+    const HdPiece *hd;
 
-    if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
-        gsVuUniCount == MAX_VU_UNIFORMS) {
+    if (count < 3) {
+        return;
+    }
+    if (HdModels_Capturing()) HdModels_Capture(HD_KIND_STAGE, 0, vertices, count, NULL, (gGs.prim >> 4) & 1 ? gGs.tex0[ctx] : 0);
+    hd = HdModels_Find(HD_KIND_STAGE, vertices, count); /* an HD model's piece drawn instead (hd_models.c) */
+    if (gsVuVertCount + (hd ? hd->count : count) > MAX_VU_VERTS || gsVuIdxCount + (hd ? hd->idxCount : (count - 2) * 3) > MAX_VU_IDX ||
+        gsDrawCount == MAX_DRAWS || gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
     if (!draw_state(ctx, 0, 0, 2, &d, &us, &vs)) {
@@ -2447,9 +2529,15 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     if (depth_frac()) { u.misc[2] = -u.misc[2]; }
     d.vu = 2;
     d.first = gsVuIdxCount;
-    for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
-        for (k = 0; k < 3; k++) {
-            gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
+    if (hd != NULL) { /* the replacement's own triangles */
+        for (i = 0; i < hd->idxCount; i++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + hd->idx[i];
+        vertices = hd->verts;
+        count = hd->count;
+    } else {
+        for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
+            for (k = 0; k < 3; k++) {
+                gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
+            }
         }
     }
     d.count = gsVuIdxCount - d.first;
@@ -2472,6 +2560,7 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
 /* Vertex program 0 as a shader: one strip of the fighters' models (see shaders/vu0.vert and gs_vu1.c). The strip
    becomes a triangle list of the program's own 48-byte vertices; the constants go into a uniform block. */
 void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
+    if (GsDraw_Cutout() && (layer == 3 || layer == 4)) return; /* (only the fighters) */
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2479,9 +2568,16 @@ void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, co
     GsDraw d, *last;
     float us, vs;
     uint32_t i, k;
+    const HdPiece *hd;
+    const int hdKind = HdModels_KindOfLayer(layer);
 
-    if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
-        gsVuUniCount == MAX_VU_UNIFORMS) {
+    if (count < 3) {
+        return;
+    }
+    if (HdModels_Capturing()) HdModels_Capture(hdKind, layer, vertices, count, consts, (gGs.prim >> 4) & 1 ? gGs.tex0[ctx] : 0);
+    hd = HdModels_Find(hdKind, vertices, count); /* an HD model's piece drawn instead, animated by the same bones (hd_models.c) */
+    if (gsVuVertCount + (hd ? hd->count : count) > MAX_VU_VERTS || gsVuIdxCount + (hd ? hd->idxCount : (count - 2) * 3) > MAX_VU_IDX ||
+        gsDrawCount == MAX_DRAWS || gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
     sToonWanted = layer == 1; /* (the shading ramp: toon_sharpen) */
@@ -2510,8 +2606,16 @@ void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, co
     if (depth_frac()) { u.misc[2] = -u.misc[2]; }
     u.misc[3] = (float)layer;
     u.light2[0] = consts[41]; u.light2[1] = consts[45]; u.light2[2] = consts[49]; u.light2[3] = consts[53];
+    if (hd != NULL && HdModels_Debug() && (layer == 0 || layer >= 3)) { /* (replaced pieces tinted green: they match) */
+        u.color0[0] *= 0.35f; u.color0[2] *= 0.35f;
+    }
     d.vu = 1;
     d.first = gsVuIdxCount;
+    if (hd != NULL) { /* the replacement's own triangles */
+        for (i = 0; i < hd->idxCount; i++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + hd->idx[i];
+        vertices = hd->verts;
+        count = hd->count;
+    } else
     for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
         if (layer == 4) { /* debris: a flagged vertex does not complete a triangle */
             uint32_t flag;
@@ -2661,12 +2765,13 @@ static void grade_add(void) {
     float k = lk->vivid / 100.0f;
     int ls;
 
-    if ((lk->vivid <= 0 && lk->ambient <= 0 && lk->energy_light <= 0) || !grade_supported() ||
+    const int sharpen = GsDraw_Sharpen();
+    if ((lk->vivid <= 0 && lk->ambient <= 0 && lk->energy_light <= 0 && sharpen <= 0) || !grade_supported() ||
         sGradeFrame == gGsFrame || gsDrawCount >= MAX_DRAWS || gGsMainFbp < 0) {
         return;
     }
     /* Energy-only needs no copy, mip chain or fullscreen pass without lights. */
-    if(lk->vivid<=0 && lk->ambient<=0 && (sLightFrame!=gGsFrame || sLightCount==0))return;
+    if(lk->vivid<=0 && lk->ambient<=0 && sharpen<=0 && (sLightFrame!=gGsFrame || sLightCount==0))return;
     memset(&g, 0, sizeof(g));
     g.native = 6;
     g.scissor[2]=512*SCALE;g.scissor[3]=448*SCALE; /* displayed picture, not unused target padding */
@@ -2692,6 +2797,7 @@ static void grade_add(void) {
     g.rect[3] = (float)Port_PageAspectMilli() / 1000.0f * 448.0f / 512.0f; /* a GS pixel's width over its height */
     g.mode[0] = lk->vivid / 2;  /* the balance: half of the scene's colour cast out, with the vivid colours */
     g.mode[1] = lk->energy_light;
+    g.mode[2] = sharpen;        /* sharpening, percent (shaders/grade.frag) */
     ls = sLightSet++ % GS_LIGHT_SETS; /* the frame's lights, as a set of their own for the pass */
     gsGradeLightCount[ls] = sLightFrame == gGsFrame ? sLightCount : 0;
     memcpy(gsGradeLights[ls], sLights, sizeof(sLights));
@@ -5613,6 +5719,7 @@ void GsGpu_FrameEnd(void) {
     if (gGsResim) { /* a frame that is only being re-run: nothing was recorded, nothing is shown */
         return;
     }
+    HdModels_FrameEnd(); /* (a pending glTF export written, the folder read again when asked) */
     if (gsSkipFrame) {
         /* A skipped tick: nothing was recorded. The tick before's last pictures, if any are still waiting, are
            shown now (its real one); nothing can be blended over the gap, so the next tick has no in-between
