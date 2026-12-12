@@ -7,6 +7,9 @@
 #include "battle/col_c.h" /* FontStyle / FONT_ALIGN_* / FONT_SHADOW_*, for the names of added stages */
 #include "plat_stages.h"  /* the manifest of added stages: their ids, names and file aliases */
 #include "plat_songs.h"   /* the manifest of added songs (the music select) */
+#include "menu/port_screen.h" /* Ps_SpriteScreen: the characters' renders (CharSel_DrawRenders) */
+#include "menu/port_native.h" /* Nui_Enabled: the port's new menus are on */
+#include "menu/tbo_art.h"
 #include <stdio.h>
 #include <stdlib.h>
 /* include/battle/view_a.h holds these, but pulling it in clashes with menu_d.h (MsgWin_Init); the values are
@@ -842,6 +845,56 @@ void CharSel_Term(void) {
     }
 }
 
+#ifdef PORT
+/* PC only, with the new menus on (Nui_Enabled: never online): each side's character as a render of its 3D model
+   (renders/chara_<id>_<costume>.png or renders/chara_<id>.png, port/tools/chara_renders.py makes them) in place of
+   the disc's portrait. CharSel_RenderPic: the picture for side i (0 without one, the portrait is then shown as
+   before). CharSel_DrawRenders: the pictures, standing in the portrait's box, fading in with it. */
+extern int Port_CharaRender(int chara, int costume);
+extern int Port_CharaRenderSize(int id);
+extern int Port_CharaRenderTune(int what);
+extern void Flash_ClipGetPos(MFlash *flash, MFlashRef *ref, s32 *x, s32 *y);
+static s32 sCharaPic[CHARSEL_SIDES];
+
+static s32 CharSel_RenderPic(s32 i) {
+    CharSelSide *side = gCharSel->side[i];
+    if (!Nui_Enabled() || (gCharSel->flags & CHARSEL_STAGE_PHASE) || side->chara < 0 || side->chara >= 0xA1) {
+        return 0;
+    }
+    return Port_CharaRender(side->chara, side->colorPlate);
+}
+
+static void CharSel_DrawRenders(void) {
+    MFlashRef ref;
+    s32 i, cx, cy, size;
+    f32 bx, by, bw, bh, pw, ph, w, h, x0;
+    for (i = 0; i < CHARSEL_SIDES; i++) {
+        if (sCharaPic[i] == 0 || gCharSel->faceAlpha[i] <= 0.0f) continue;
+        size = Port_CharaRenderSize(sCharaPic[i]);
+        if (size == 0) continue;
+        cx = i ? 256 : 0; /* (where the clip is when the movie has none) */
+        cy = 44;
+        Flash_FindLabel(&gCharSel->flash[0], NULL, i ? "mc_single_chara_r" : "mc_single_chara_l", &ref);
+        Flash_ClipGetPos(&gCharSel->flash[0], &ref, &cx, &cy);
+        /* the portrait's box: the disc's pictures are 256 x 360 and drawn as they are; BT4_CHARA_RENDER moves it */
+        bx = (f32)cx + (Port_CharaRenderTune(0) != -9999 ? (f32)Port_CharaRenderTune(0) : 0.0f);
+        by = (f32)cy + (Port_CharaRenderTune(1) != -9999 ? (f32)Port_CharaRenderTune(1) : 0.0f);
+        bw = Port_CharaRenderTune(2) > 0 ? (f32)Port_CharaRenderTune(2) : 256.0f;
+        bh = Port_CharaRenderTune(3) > 0 ? (f32)Port_CharaRenderTune(3) : 360.0f;
+        /* the picture as large as fits, its own shape kept (a GS pixel is 8/7 as wide as tall), feet on the
+           box's bottom, centred across */
+        pw = (f32)((u32)size >> 16);
+        ph = (f32)(size & 0xFFFF);
+        h = bh;
+        w = h * pw / ph * 0.857f;
+        if (w > bw) { h *= bw / w; w = bw; }
+        x0 = bx + (bw - w) * 0.5f;
+        Ps_SpriteScreen(sCharaPic[i], x0, by + bh - h, x0 + w, by + bh, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN,
+                        (s32)(128.0f * gCharSel->faceAlpha[i]));
+    }
+}
+#endif
+
 /* Draws the screen: the stage picture cross fade, then the labels, texture rectangles and visibility of every
    clip of the five movies are set from the state, the movies are drawn, then the windows and the side panels. */
 void CharSel_Draw(void) {
@@ -896,6 +949,11 @@ void CharSel_Draw(void) {
 #endif
 
     f = &gCharSel->flash[0];
+#ifdef PORT
+    for (i = 0; i < CHARSEL_SIDES; i++) {
+        sCharaPic[i] = CharSel_RenderPic(i);
+    }
+#endif
     for (i = 0; i < CHARSEL_SIDES; i++) {
         Flash_FindLabel(f, NULL, i ? "mc_face_mask_r" : "mc_face_mask_l", &ref);
         if (gCharSel->faceMask != 0) {
@@ -915,7 +973,7 @@ void CharSel_Draw(void) {
 #ifdef PORT
         /* BT4 keeps this portrait clip in the map movie. Do not let its
          * selection fade remain visible over the stage preview. */
-        Flash_ClipSetAlpha(f, &ref, (gCharSel->flags & CHARSEL_STAGE_PHASE) ? 0.0f : gCharSel->faceAlpha[i]);
+        Flash_ClipSetAlpha(f, &ref, (gCharSel->flags & CHARSEL_STAGE_PHASE) || sCharaPic[i] != 0 ? 0.0f : gCharSel->faceAlpha[i]);
         /* The movie can add alpha after the multiplier. Visibility also
          * suppresses that additive pass over the map preview. */
         Flash_ClipSetFlags(f, &ref, 2, (gCharSel->flags & CHARSEL_STAGE_PHASE) == 0);
@@ -1246,6 +1304,7 @@ void CharSel_Draw(void) {
     }
     Port_MenuMovie(0);
     Flash_PortPortraits(NULL,NULL);
+    CharSel_DrawRenders(); /* (over the movies, under the item panels) */
 #else
     for (i = 0; i < CHARSEL_FLASH_NUM; i++) {
         Flash_Draw(&gCharSel->flash[i]);

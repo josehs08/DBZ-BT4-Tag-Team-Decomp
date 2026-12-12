@@ -557,6 +557,113 @@ int Port_MenuRenderSize(int n) {
     return (int)sRenderSize[n];
 }
 
+/* The character select's renders: renders/chara_<id>_<costume>.png, else renders/chara_<id>.png, next to the program
+   (then in the current directory). The picture is read when the cursor reaches the character and kept in one of
+   TBO_CHARA_SLOTS slots, the one used longest ago given up for the next; a texture given up may still be in the
+   lists of the frames before (Smooth motion), so it is released a few frames later. A character without a file is
+   remembered and not looked for again. */
+static struct {
+    int key;              /* chara << 5 | costume + 1 (0: empty slot) */
+    uint32_t size;        /* width << 16 | height */
+    uint32_t *px;         /* the GS's pixels, waiting to be made a texture */
+    GsTex tex;
+    unsigned used;        /* gGsFrame of its last use */
+} sChara[TBO_CHARA_SLOTS];
+static unsigned char sCharaMissing[512][17]; /* [chara][costume] (16: the file without a costume) */
+static struct { GsTex tex; unsigned frame; } sCharaOld[16];
+static unsigned sCharaOldHead, sCharaOldTail;
+
+static SDL_Surface *chara_png(int chara, int costume) {
+    const char *base = SDL_GetBasePath();
+    char path[1024];
+    SDL_Surface *png;
+    if (costume >= 0) snprintf(path, sizeof(path), "%srenders/chara_%d_%d.png", base != NULL ? base : "", chara, costume);
+    else snprintf(path, sizeof(path), "%srenders/chara_%d.png", base != NULL ? base : "", chara);
+    png = SDL_LoadPNG(path);
+    if (png == NULL) {
+        if (costume >= 0) snprintf(path, sizeof(path), "renders/chara_%d_%d.png", chara, costume);
+        else snprintf(path, sizeof(path), "renders/chara_%d.png", chara);
+        png = SDL_LoadPNG(path);
+    }
+    if (png != NULL) fprintf(stderr, "bt3: character render: %s (%dx%d)\n", path, png->w, png->h);
+    return png;
+}
+
+/* The picture number of character `chara`'s render in costume `costume` (TBO_CHARA_BASE + slot); 0 without one.
+   Called by the menu each frame it shows one; Port_CharaRenderSize gives its size. (Plain ints both ways: the
+   game's code has four-byte pointers.) */
+int Port_CharaRender(int chara, int costume) {
+    SDL_Surface *png = NULL, *rgba;
+    int key, slot, oldest = 0, k, keyed, x, y;
+    if (chara < 0 || chara >= 512) return 0;
+    if (costume < 0 || costume > 15) costume = 0;
+    while (sCharaOldTail != sCharaOldHead && sCharaOld[sCharaOldTail & 15].frame + 4 <= gGsFrame) {
+        sBackend->texDestroy(sCharaOld[sCharaOldTail++ & 15].tex);
+    }
+    for (keyed = costume; keyed >= -1; keyed = keyed >= 0 ? -1 : -2) { /* the costume's own picture, then the plain one */
+        key = chara << 5 | (keyed + 1);
+        for (slot = 0; slot < TBO_CHARA_SLOTS; slot++) {
+            if (sChara[slot].key == key) {
+                sChara[slot].used = gGsFrame;
+                return TBO_CHARA_BASE + slot;
+            }
+        }
+        if (sCharaMissing[chara][keyed >= 0 ? keyed : 16]) continue;
+        png = chara_png(chara, keyed);
+        if (png != NULL) break;
+        sCharaMissing[chara][keyed >= 0 ? keyed : 16] = 1;
+    }
+    if (png == NULL) return 0;
+    for (slot = 1; slot < TBO_CHARA_SLOTS; slot++) {
+        if (sChara[slot].key == 0 || (sChara[oldest].key != 0 && sChara[slot].used < sChara[oldest].used)) oldest = slot;
+    }
+    slot = oldest;
+    if (sChara[slot].used == gGsFrame && sChara[slot].key != 0) { SDL_DestroySurface(png); return 0; } /* (all in use) */
+    if (sChara[slot].tex != 0) {
+        if (sCharaOldHead - sCharaOldTail == 16) { SDL_DestroySurface(png); return 0; } /* (next frame) */
+        sCharaOld[sCharaOldHead & 15].tex = sChara[slot].tex;
+        sCharaOld[sCharaOldHead++ & 15].frame = gGsFrame;
+    }
+    free(sChara[slot].px);
+    memset(&sChara[slot], 0, sizeof(sChara[slot]));
+    rgba = SDL_ConvertSurface(png, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(png);
+    if (rgba == NULL) { sCharaMissing[chara][keyed >= 0 ? keyed : 16] = 1; return 0; }
+    sChara[slot].px = malloc((size_t)rgba->w * rgba->h * 4);
+    for (y = 0; sChara[slot].px != NULL && y < rgba->h; y++) {
+        const uint8_t *row = (const uint8_t *)rgba->pixels + (size_t)y * rgba->pitch;
+        for (x = 0; x < rgba->w; x++) {
+            const uint8_t *c = row + x * 4;
+            uint32_t a = ((uint32_t)c[3] * 128 + 127) / 255; /* the GS's alpha: 0x80 is opaque */
+            sChara[slot].px[(size_t)y * rgba->w + x] = (uint32_t)c[0] | ((uint32_t)c[1] << 8) | ((uint32_t)c[2] << 16) | (a << 24);
+        }
+    }
+    k = sChara[slot].px != NULL;
+    sChara[slot].size = ((uint32_t)rgba->w << 16) | ((uint32_t)rgba->h & 0xFFFF);
+    SDL_DestroySurface(rgba);
+    if (!k) return 0;
+    sChara[slot].key = key;
+    sChara[slot].used = gGsFrame;
+    return TBO_CHARA_BASE + slot;
+}
+
+/* The size of a picture Port_CharaRender gave (width << 16 | height). */
+int Port_CharaRenderSize(int id) {
+    return id >= TBO_CHARA_BASE && id < TBO_CHARA_BASE + TBO_CHARA_SLOTS ? (int)sChara[id - TBO_CHARA_BASE].size : 0;
+}
+
+/* Where the character select puts its renders, to adjust by eye: BT4_CHARA_RENDER="dx,dy,w,h" (the box's corner
+   from the portrait clip's place, and its size, in the screen's 512 x 448 pixels). what 0..3; -9999 when unset. */
+int Port_CharaRenderTune(int what) {
+    static int v[4] = {-9999, -9999, -9999, -9999}, read;
+    if (!read) {
+        const char *e = getenv("BT4_CHARA_RENDER");
+        read = 1;
+        if (e != NULL) sscanf(e, "%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3]);
+    }
+    return what >= 0 && what < 4 ? v[what] : -9999;
+}
+
 /* Makes a texture of RGBA pixels (the GS's alpha) with its smaller copies, each half the one before, averaged by
    2 x 2: these pictures are mostly shown smaller than they are (letters, the crest), and one sample of the full
    picture per pixel shimmers. Takes `px`; 0 if no texture could be had. */
@@ -687,6 +794,22 @@ static GsTex tbo_texture(uint32_t id) {
     }
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
+    }
+    if (id >= TBO_CHARA_BASE && id < TBO_CHARA_BASE + TBO_CHARA_SLOTS) {
+        int slot = (int)(id - TBO_CHARA_BASE);
+        if (sChara[slot].tex == 0 && sChara[slot].px != NULL && sBackend->texSlotsLeft() > 0) {
+            sChara[slot].tex = tbo_upload(sChara[slot].px, sChara[slot].size >> 16, sChara[slot].size & 0xFFFF); /* (takes the pixels) */
+            sChara[slot].px = NULL;
+        }
+        if (sChara[slot].tex != 0) return sChara[slot].tex;
+        { /* not made yet (no room this frame): nothing rather than a white box */
+            static GsTex clear;
+            if (clear == 0 && sBackend->texSlotsLeft() > 0) {
+                uint32_t *none = calloc(1, 4);
+                if (none != NULL) clear = tbo_upload(none, 1, 1);
+            }
+            return clear != 0 ? clear : gsWhite;
+        }
     }
     if (id >= TBO_ART_COUNT && !languageArt && !renderArt) {
         return gsWhite;

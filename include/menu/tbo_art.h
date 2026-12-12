@@ -59,4 +59,9 @@ enum { TBO_ART_LIST(TBO_ART_ENUM) TBO_ART_COUNT };
 #define TBO_RENDER_BASE 0x210
 #define TBO_RENDER_COUNT 16
 
+/* The character select's renders (src/menu/menu_c_e.c): renders/chara_<id>_<costume>.png or renders/chara_<id>.png
+   next to the program. A few slots, reused as the cursor moves (Port_CharaRender). */
+#define TBO_CHARA_BASE 0x230
+#define TBO_CHARA_SLOTS 4
+
 #endif
