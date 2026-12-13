@@ -112,6 +112,7 @@ int Port_TagNetwork(void){return tagOnline;}
 s32 BtlZw_BalancedCostume(s32 costume){(void)costume;return 0;}
 s32 Port_SkinItems(s32 code,s32 *out){(void)code;(void)out;return 0;}
 int Port_ZwIsCostume(int code){(void)code;return 0;}
+int Port_GohanSaiyamanReady(void){return 0;}
 int main(int argc,char **argv){
     assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);
     fseek(f,0,SEEK_END);long size=ftell(f);rewind(f);unsigned char *raw=malloc(size);assert(raw&&fread(raw,1,size,f)==size);fclose(f);
