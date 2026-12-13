@@ -27,6 +27,9 @@ extern "C" int GsGl_DirectXVersion(void);
 #include "menu_text.h"
 #include "game_profile.h"
 extern "C" int GsDraw_PerformanceMode(void);
+extern "C" int GsDraw_Anisotropy(void);
+extern "C" int GsDraw_Sharpen(void);
+extern "C" int gsSharpen;
 extern "C" int Port_SpecialMoveCameras(int change);
 #include "menu_translation.h"
 #include "online_language.h"
@@ -35,6 +38,10 @@ extern "C" int Port_SpecialMoveCameras(int change);
 #include "voice.h"
 #include "net_lobby.h"
 #include "net_update.h"
+extern "C" {
+#include "hd_models.h"
+}
+#include "mods.h"
 #include "update_notes.h"
 
 static int sMeter = -1; // the meter (frame rate, connection): -1 not read yet
@@ -195,6 +202,13 @@ static const char *f1_text(const char *english) {
         {"Language saved for the next launch.", "Idioma guardado para el próximo inicio.", "Idioma salvo para a próxima inicialização."},
         {"Full disc profile: text and voices. Install each ISO once using the launcher. The startup selector confirms your choice before the game begins.", "Perfil completo del disco: textos y voces. Instala cada ISO una vez con el instalador. El selector inicial confirma tu elección antes de empezar.", "Perfil completo do disco: textos e vozes. Instale cada ISO uma vez pelo instalador. A seleção inicial confirma a escolha antes do jogo começar."},
         {"Menu font", "Fuente de los menús", "Fonte dos menus"},
+        {"New menus (test)", "Menús nuevos (prueba)", "Menus novos (teste)"},
+        {"Menus of the PC version's own (main menu, Duel), sharp at any resolution, in place of the disc's.\n"
+         "They open the same modes. Applies the next time a menu opens.",
+         "Menús propios de la versión de PC (menú principal, Duelo), nítidos a cualquier resolución, en lugar de los del disco.\n"
+         "Abren los mismos modos. Se aplica la próxima vez que se abra un menú.",
+         "Menus próprios da versão de PC (menu principal, Duelo), nítidos em qualquer resolução, no lugar dos do disco.\n"
+         "Abrem os mesmos modos. Aplica-se na próxima vez que um menu abrir."},
         {"Battle font", "Fuente de combate", "Fonte de batalha"},
         {"Dialogue / UI font", "Fuente de diálogos e interfaz", "Fonte de diálogos e interface"},
         {"HUD Style", "Estilo del HUD", "Estilo do HUD"},
@@ -277,6 +291,72 @@ static const char *f1_text(const char *english) {
         {"Test", "Probar", "Testar"},
         {"Reset", "Restablecer", "Redefinir"},
         {"Internal resolution", "Resolución interna", "Resolução interna"},
+        {"Graphics quality", "Calidad gráfica", "Qualidade gráfica"},
+        {"Low", "Baja", "Baixa"},
+        {"Medium", "Media", "Média"},
+        {"High", "Alta", "Alta"},
+        {"Ultra", "Ultra", "Ultra"},
+        {"Custom", "Personalizada", "Personalizada"},
+        {"Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
+         "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 2x, more sharpness and HD lighting. Ultra: 3x.\n"
+         "Only the picture changes: online play is the same for everyone.",
+         "Ajusta de una vez la resolución, el movimiento fluido, el paquete de texturas, el filtrado anisotrópico, la nitidez y el desenfoque del escenario.\n"
+         "Baja: 1x, 30 imágenes por segundo, sin paquete. Media: 2x. Alta: 2x, más nitidez e iluminación HD. Ultra: 3x.\n"
+         "Solo cambia la imagen: el juego en línea es igual para todos.",
+         "Ajusta de uma vez a resolução, o movimento suave, o pacote de texturas, a filtragem anisotrópica, a nitidez e o desfoque do cenário.\n"
+         "Baixa: 1x, 30 quadros por segundo, sem pacote. Média: 2x. Alta: 2x, mais nitidez e iluminação HD. Ultra: 3x.\n"
+         "Só a imagem muda: o jogo online é igual para todos."},
+        {"Anisotropic filtering", "Filtrado anisotrópico", "Filtragem anisotrópica"},
+        {"Sharpness", "Nitidez", "Nitidez"},
+        {"HD models", "Modelos HD", "Modelos HD"},
+        {"HD lighting", "Iluminación HD", "Iluminação HD"},
+        {"Export this picture's textures (PNG, pack names)", "Exportar las texturas de esta imagen (PNG, nombres de paquete)", "Exportar as texturas desta imagem (PNG, nomes de pacote)"},
+        {"Every texture of the next picture (menus, HUD, effects, models) as a PNG with the name a texture pack\n"
+         "needs. Redraw it larger, keep the name, and put it in the folder textures next to the game.",
+         "Cada textura de la próxima imagen (menús, HUD, efectos, modelos) como PNG con el nombre que necesita un paquete\n"
+         "de texturas. Redibújala más grande, conserva el nombre y ponla en la carpeta textures junto al juego.",
+         "Cada textura da próxima imagem (menus, HUD, efeitos, modelos) como PNG com o nome que um pacote de texturas\n"
+         "precisa. Redesenhe maior, mantenha o nome e coloque na pasta textures ao lado do jogo."},
+        {"Anime shading, rim light, vivid colours, ambient shadows and glowing energy in fights, without the Modern look mod.\n"
+         "A mod with its own look keeps it. Ambient shadows, vivid colours and energy light need Vulkan, DirectX 12 or a Mac.",
+         "Sombreado anime, luz de contorno, colores vivos, sombras ambientales y energía brillante en combate, sin el mod Modern look.\n"
+         "Un mod con su propio aspecto lo mantiene. Las sombras ambientales, los colores vivos y la luz de energía necesitan Vulkan, DirectX 12 o un Mac.",
+         "Sombreamento anime, luz de contorno, cores vivas, sombras ambientes e energia brilhante em combate, sem o mod Modern look.\n"
+         "Um mod com aparência própria a mantém. Sombras ambientes, cores vivas e luz de energia precisam de Vulkan, DirectX 12 ou Mac."},
+        {"Use HD models (%d pieces from %d files)", "Usar modelos HD (%d piezas de %d archivos)", "Usar modelos HD (%d peças de %d arquivos)"},
+        {"Use HD models (none found)", "Usar modelos HD (no se encontró ninguno)", "Usar modelos HD (nenhum encontrado)"},
+        {"Read the folder again", "Volver a leer la carpeta", "Ler a pasta novamente"},
+        {"Tint replaced pieces green", "Teñir de verde las piezas sustituidas", "Tingir de verde as peças substituídas"},
+        {"Export the fighters (.glb)", "Exportar los personajes (.glb)", "Exportar os personagens (.glb)"},
+        {"Export the stage (.glb)", "Exportar el escenario (.glb)", "Exportar o cenário (.glb)"},
+        {"Waiting for the next picture of the fight...", "Esperando la próxima imagen del combate...", "Esperando a próxima imagem do combate..."},
+        {"Pieces replaced in the last picture: %u", "Piezas sustituidas en la última imagen: %u", "Peças substituídas na última imagem: %u"},
+        {"Replacement models from the folder hd/models next to the game (glTF .glb with its .bt4 file).\n"
+         "Only the picture changes: online play is the same for everyone.",
+         "Modelos de sustitución de la carpeta hd/models junto al juego (glTF .glb con su archivo .bt4).\n"
+         "Solo cambia la imagen: el juego en línea es igual para todos.",
+         "Modelos de substituição da pasta hd/models ao lado do jogo (glTF .glb com seu arquivo .bt4).\n"
+         "Só a imagem muda: o jogo online é igual para todos."},
+        {"Writes the models of the next picture of the fight, posed, with their textures, to hd/export.\n"
+         "Open them in Blender, edit, export as .glb next to the .bt4 file and put both in hd/models.",
+         "Guarda los modelos de la próxima imagen del combate, en su pose y con texturas, en hd/export.\n"
+         "Ábrelos en Blender, edítalos, expórtalos como .glb junto al archivo .bt4 y pon ambos en hd/models.",
+         "Grava os modelos da próxima imagem do combate, na pose e com texturas, em hd/export.\n"
+         "Abra no Blender, edite, exporte como .glb junto ao arquivo .bt4 e coloque ambos em hd/models."},
+        {"Sharpens the fight's picture without touching the HUD (contrast-adaptive, like AMD CAS).\n"
+         "0 keeps it as it is. Vulkan, DirectX 12 and Mac only.",
+         "Afila la imagen del combate sin tocar el HUD (adaptativo al contraste, como AMD CAS).\n"
+         "0 la deja como está. Solo Vulkan, DirectX 12 y Mac.",
+         "Deixa a imagem do combate mais nítida sem mexer no HUD (adaptativo ao contraste, como AMD CAS).\n"
+         "0 a deixa como está. Só Vulkan, DirectX 12 e Mac."},
+        {"Off", "Desactivado", "Desativado"},
+        {"Keeps the texture pack's ground and walls sharp when seen at an angle.\n"
+         "Takes effect after restarting the game. Not in performance mode.",
+         "Mantiene nítidos el suelo y las paredes del paquete de texturas vistos en ángulo.\n"
+         "Se aplica al reiniciar el juego. No en el modo rendimiento.",
+         "Mantém nítidos o chão e as paredes do pacote de texturas vistos em ângulo.\n"
+         "Aplica-se ao reiniciar o jogo. Não no modo desempenho."},
+        {"Restart the game to apply the new filtering.", "Reinicia el juego para aplicar el nuevo filtrado.", "Reinicie o jogo para aplicar a nova filtragem."},
         {"Aspect ratio", "Relación de aspecto", "Proporção da tela"},
         {"2D filtering", "Filtro 2D", "Filtro 2D"},
         {"Sharp (console)", "Nítido (consola)", "Nítido (console)"},
@@ -1824,6 +1904,45 @@ static void video_tab(PortVideo &v) {
         ImGui::TextWrapped("%s", f1_text("Performance mode: 1x resolution, reduced post-processing and no HD texture pack. Your other renderers keep their saved quality settings."));
         ImGui::Separator();
     }
+    {   // Quality presets: one choice for the settings that cost the most. Only the picture changes (never the fight).
+        static const struct { const char *name; int scale, interp, texPack, aniso, sharpBlur, sharpen, lighting; } presets[] = {
+            {"Low", 1, 0, 0, 1, 0, 0, 0}, {"Medium", 2, 1, 1, 4, 1, 35, 0}, {"High", 2, 1, 1, 8, 1, 50, 70}, {"Ultra", 3, 1, 1, 16, 1, 50, 100}};
+        // (4x and above stay a manual choice: every step costs the square of the scale in pixels, effects included)
+        const int count = IM_ARRAYSIZE(presets), aniso = Port_Setting("anisotropy", 16);
+        int current = -1;
+        for (int i = 0; i < count && current < 0; i++) {
+            const bool pack = v.texPackCount == 0 || (v.texPack != 0) == (presets[i].texPack != 0);
+            const bool motion = presets[i].interp == 0 ? gsInterp == 0 : gsInterp != 0;
+            if (v.scale == presets[i].scale && pack && motion && aniso == presets[i].aniso && v.sharpBlur == presets[i].sharpBlur &&
+                GsDraw_Sharpen() == presets[i].sharpen && Mods_HdLighting() == presets[i].lighting) current = i;
+        }
+        ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0);
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::BeginCombo(f1_text("Graphics quality"), f1_text(current < 0 ? "Custom" : presets[current].name))) {
+            for (int i = 0; i < count; i++) {
+                if (ImGui::Selectable(f1_text(presets[i].name), i == current)) {
+                    v.scale = presets[i].scale;
+                    v.texPack = presets[i].texPack;
+                    v.sharpBlur = presets[i].sharpBlur;
+                    // (a chosen 120 or 240 stays: the preset only asks for in-between pictures or none)
+                    if (presets[i].interp == 0 || gsInterp <= 0) gsInterp = presets[i].interp;
+                    Port_SettingSave("interp", gsInterp);
+                    Port_SettingSave("anisotropy", presets[i].aniso);
+                    gsSharpen = presets[i].sharpen;
+                    Port_SettingSave("sharpen", gsSharpen);
+                    Mods_SetHdLighting(presets[i].lighting);
+                    Port_SettingSave("hd_lighting", presets[i].lighting);
+                    Port_SettingsWrite();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", f1_text("Sets resolution, smooth motion, the texture pack, anisotropic filtering, sharpness and the stage blur at once.\n"
+                              "Low: 1x, 30 pictures a second, no pack. Medium: 2x. High: 2x, more sharpness and HD lighting. Ultra: 3x.\n"
+                              "Only the picture changes: online play is the same for everyone."));
+        ImGui::Separator();
+    }
     static const struct { const char *name; int milli; } aspects[] = {{"4:3 (original)", 1333}, {"16:10", 1600}, {"16:9", 1778}, {"21:9", 2389}, {"32:9", 3556}};
     char label[64];
     int best = 0, count = 0;
@@ -1994,6 +2113,77 @@ static void video_tab(PortVideo &v) {
         ImGui::Checkbox(f1_text("Texture pack (none found)"), &off);
         ImGui::EndDisabled();
         ImGui::SetItemTooltip(f1_text("Put a ZIP pack or PNG/DDS files (PCSX2 naming) into the \"textures\" folder next to the game."));
+    }
+    {   // Anisotropic filtering (gs_gpu.c, gs_gl.c): the samplers are made at start, so it applies after a restart.
+        static const int levels[] = {1, 2, 4, 8, 16};
+        const int saved = Port_Setting("anisotropy", 16);
+        int at = 0;
+        for (int i = 0; i < IM_ARRAYSIZE(levels); i++) { if (levels[i] <= saved) at = i; }
+        char shown[32];
+        if (levels[at] == 1) snprintf(shown, sizeof(shown), "%s", f1_text("Off"));
+        else snprintf(shown, sizeof(shown), "%dx", levels[at]);
+        ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0);
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::BeginCombo(f1_text("Anisotropic filtering"), shown)) {
+            for (int i = 0; i < IM_ARRAYSIZE(levels); i++) {
+                if (levels[i] == 1) snprintf(shown, sizeof(shown), "%s", f1_text("Off"));
+                else snprintf(shown, sizeof(shown), "%dx", levels[i]);
+                if (ImGui::Selectable(shown, i == at)) {
+                    Port_SettingSave("anisotropy", levels[i]);
+                    Port_SettingsWrite();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", f1_text("Keeps the texture pack's ground and walls sharp when seen at an angle.\n"
+                              "Takes effect after restarting the game. Not in performance mode."));
+        if (!GsDraw_PerformanceMode() && levels[at] != GsDraw_Anisotropy()) {
+            ImGui::TextDisabled("%s", f1_text("Restart the game to apply the new filtering."));
+        }
+    }
+    {   // HD lighting (mods.c Mods_HdLighting): the Modern look without the mod
+        int pct = Mods_HdLighting();
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::SliderInt(f1_text("HD lighting"), &pct, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) Mods_SetHdLighting(pct);
+        if (ImGui::IsItemDeactivatedAfterEdit()) { Port_SettingSave("hd_lighting", Mods_HdLighting()); Port_SettingsWrite(); }
+        ImGui::SetItemTooltip("%s", f1_text("Anime shading, rim light, vivid colours, ambient shadows and glowing energy in fights, without the Modern look mod.\n"
+                              "A mod with its own look keeps it. Ambient shadows, vivid colours and energy light need Vulkan, DirectX 12 or a Mac."));
+    }
+    {   // HD models (hd_models.c): replacement pieces and the glTF export for artists
+        ImGui::Spacing();
+        ImGui::SeparatorText(f1_text("HD models"));
+        char hdLabel[160];
+        bool on = HdModels_Enabled() != 0, tint = HdModels_Debug() != 0;
+        if (HdModels_Pieces() > 0) snprintf(hdLabel, sizeof(hdLabel), f1_text("Use HD models (%d pieces from %d files)"), HdModels_Pieces(), HdModels_Files());
+        else snprintf(hdLabel, sizeof(hdLabel), "%s", f1_text("Use HD models (none found)"));
+        if (ImGui::Checkbox(hdLabel, &on)) HdModels_SetEnabled(on);
+        ImGui::SetItemTooltip("%s", f1_text("Replacement models from the folder hd/models next to the game (glTF .glb with its .bt4 file).\n"
+                              "Only the picture changes: online play is the same for everyone."));
+        if (ImGui::Button(f1_text("Read the folder again"))) HdModels_Reload();
+        ImGui::SameLine();
+        if (ImGui::Checkbox(f1_text("Tint replaced pieces green"), &tint)) HdModels_SetDebug(tint);
+        if (HdModels_Pieces() > 0) ImGui::TextDisabled(f1_text("Pieces replaced in the last picture: %u"), HdModels_ReplacedLastFrame());
+        if (ImGui::Button(f1_text("Export the fighters (.glb)"))) HdModels_RequestExport(1);
+        ImGui::SetItemTooltip("%s", f1_text("Writes the models of the next picture of the fight, posed, with their textures, to hd/export.\n"
+                              "Open them in Blender, edit, export as .glb next to the .bt4 file and put both in hd/models."));
+        ImGui::SameLine();
+        if (ImGui::Button(f1_text("Export the stage (.glb)"))) HdModels_RequestExport(2);
+        if (ImGui::Button(f1_text("Export this picture's textures (PNG, pack names)"))) HdModels_RequestExport(4);
+        ImGui::SetItemTooltip("%s", f1_text("Every texture of the next picture (menus, HUD, effects, models) as a PNG with the name a texture pack\n"
+                              "needs. Redraw it larger, keep the name, and put it in the folder textures next to the game."));
+        if (HdModels_Capturing()) ImGui::TextDisabled("%s", f1_text("Waiting for the next picture of the fight..."));
+        else if (HdModels_ExportStatus()[0]) ImGui::TextWrapped("%s", HdModels_ExportStatus());
+    }
+    {   // Sharpening (gs_draw.c GsDraw_Sharpen, shaders/grade.frag): applies at once
+        int pct = GsDraw_Sharpen();
+        ImGui::BeginDisabled(GsDraw_PerformanceMode() != 0 || sGL);
+        ImGui::SetNextItemWidth(U(416.0f));
+        if (ImGui::SliderInt(f1_text("Sharpness"), &pct, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) { gsSharpen = pct; }
+        if (ImGui::IsItemDeactivatedAfterEdit()) { Port_SettingSave("sharpen", gsSharpen); Port_SettingsWrite(); }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", f1_text("Sharpens the fight's picture without touching the HUD (contrast-adaptive, like AMD CAS).\n"
+                              "0 keeps it as it is. Vulkan, DirectX 12 and Mac only."));
     }
 }
 
@@ -2534,6 +2724,17 @@ static void ui_tab(PortVideo &v) {
         ImGui::EndDisabled();
         ImGui::SetItemTooltip(f1_text("Full disc profile: text and voices. Install each ISO once using the launcher. The startup selector confirms your choice before the game begins."));
         if (choice != Port_GameProfileLanguage()) ImGui::TextWrapped("%s", f1_text("Language saved for the next launch."));
+        ImGui::Separator();
+    }
+    {   // The port's own main menu (src/menu/menu_a.c, MainMenu_NativeRun): drawn with sharp art and fonts in place of
+        // the disc's movie. Only the menu's look changes; never in an online session.
+        bool native = Port_Setting("native_main_menu", 0) != 0;
+        if (ImGui::Checkbox(f1_text("New menus (test)"), &native)) {
+            Port_SettingSave("native_main_menu", native ? 1 : 0);
+            Port_SettingsWrite();
+        }
+        ImGui::SetItemTooltip("%s", f1_text("Menus of the PC version's own (main menu, Duel), sharp at any resolution, in place of the disc's.\n"
+                              "They open the same modes. Applies the next time a menu opens."));
         ImGui::Separator();
     }
     struct FontSetting { const char *label; int *choice; int role; const char *tip; };

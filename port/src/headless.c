@@ -263,13 +263,15 @@ int __wrap_Progress_Main(int arg) {
         /* BT3_CHARA=<id> (and BT3_COSTUME=<n>, BT3_VARIANT=1 for the damaged model): side 0's fighter of the demo
            battle, for looking at one character's model without going through the menus */
         extern struct { int chara, costume, variant; } GAME_PTR BattleSide_GetMember(int side, int index);
+        /* BT3_CHARA_SIDE=1: that fighter on side 1 instead, the one facing the camera (renders: cutout_renders.py) */
         if (getenv("BT3_CHARA") != NULL) {
-            BattleSide_GetMember(0, 0)->chara = atoi(getenv("BT3_CHARA"));
-            BattleSide_GetMember(0, 0)->costume = getenv("BT3_COSTUME") != NULL ? atoi(getenv("BT3_COSTUME")) : 0;
-            BattleSide_GetMember(0, 0)->variant = getenv("BT3_VARIANT") != NULL;
+            int side = getenv("BT3_CHARA_SIDE") != NULL && atoi(getenv("BT3_CHARA_SIDE")) == 1;
+            BattleSide_GetMember(side, 0)->chara = atoi(getenv("BT3_CHARA"));
+            BattleSide_GetMember(side, 0)->costume = getenv("BT3_COSTUME") != NULL ? atoi(getenv("BT3_COSTUME")) : 0;
+            BattleSide_GetMember(side, 0)->variant = getenv("BT3_VARIANT") != NULL;
             /* Rebuild startForm too: the loader reads that snapshot, not members[]. */
             { extern void BattleSetup_Finish(void); BattleSetup_Finish(); }
-            printf("bt3: side 0 is character %d, costume %d\n", BattleSide_GetMember(0, 0)->chara, BattleSide_GetMember(0, 0)->costume);
+            printf("bt3: side %d is character %d, costume %d\n", side, BattleSide_GetMember(side, 0)->chara, BattleSide_GetMember(side, 0)->costume);
         }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TEST_OPP_CHARA")){
             extern void BattleSetup_Finish(void);

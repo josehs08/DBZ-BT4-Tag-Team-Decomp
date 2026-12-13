@@ -268,6 +268,44 @@ const char *TexPack_Path(int id) {
     return id >= 0 && (uint32_t)id < sCount ? sEntries[id].path : NULL;
 }
 
+/* The file name a pack would give this texture (without extension), as TexPack_Lookup looks for it: palette hash over
+   the entries the texture uses. 0 when the texture is of a kind packs do not cover. For the HD export (hd_models.c). */
+int TexPack_Name(uint32_t tbp, uint32_t tbw, uint32_t psm, uint32_t tw, uint32_t th, uint32_t tcc, uint32_t cbp, uint32_t cpsm,
+                 char *out, size_t size) {
+    uint32_t bw, bh, x, y, i, lo = 255, hi = 0, bits, wl = 0, hl = 0;
+    XXH3_state_t st;
+    uint64_t tex;
+    int pal = psm == 0x13 || psm == 0x14;
+    if (psm == 0x13) { bw = 16; bh = 16; }
+    else if (psm == 0x14) { bw = 32; bh = 16; }
+    else if (psm == 0x00) { bw = 8; bh = 8; }
+    else { return 0; }
+    if (tw < bw || th < bh || (pal && cpsm != 0)) return 0;
+    XXH3_64bits_reset(&st);
+    for (y = 0; y < th; y += bh) {
+        for (x = 0; x < tw; x += bw) {
+            const uint8_t *p = Gs_BlockPtr(tbp, tbw, psm, x, y);
+            XXH3_64bits_update(&st, p, 256);
+            if (pal) Gs_IndexBounds(p, psm == 0x14, &lo, &hi);
+        }
+    }
+    tex = XXH3_64bits_digest(&st);
+    while ((1u << wl) < tw) { wl++; }
+    while ((1u << hl) < th) { hl++; }
+    bits = psm | wl << 6 | hl << 10 | (tcc & 1) << 14;
+    if (!pal) { snprintf(out, size, "%llx-%08x", (unsigned long long)tex, bits); return 1; }
+    {
+        uint32_t clut[256], count = psm == 0x13 ? 256 : 16;
+        for (i = 0; i < count; i++) {
+            uint32_t k = psm == 0x13 ? ((i & 0xE7) | ((i & 8) << 1) | ((i & 0x10) >> 1)) : i;
+            clut[i] = psm == 0x13 ? Gs_VramRead(cbp, 1, cpsm, k & 15, k >> 4) : Gs_VramRead(cbp, 1, cpsm, i & 7, i >> 3);
+        }
+        if (hi < lo) { lo = 0; hi = count - 1; }
+        snprintf(out, size, "%llx-%llx-%08x", (unsigned long long)tex, (unsigned long long)XXH3_64bits(&clut[lo], (hi - lo + 1) * 4), bits);
+        return 1;
+    }
+}
+
 int TexPack_Lookup(uint32_t tbp, uint32_t tbw, uint32_t psm, uint32_t tw, uint32_t th, uint32_t tcc, uint32_t cbp, uint32_t cpsm, uint32_t *maxAlpha) {
     uint32_t bw, bh, x, y, i, lo = 255, hi = 0, bits, wl = 0, hl = 0;
     XXH3_state_t st;

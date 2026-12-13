@@ -48,7 +48,7 @@
     "spv_sha256": "85c665c6362eaecc9eaa83aad858cd3c2e951d74b77e6cb10a56fb02556e9e95"
   },
   "grade.frag": {
-    "source_sha256": "11e7b5a45b3018020bdfde9f1f0dc45aee2cee9f2344fc8bcf6ae8d851f4f43b",
-    "spv_sha256": "c0db37913bcccc250e146d3445e720468c2fd12bae27a3da1aa52e99587c6842"
+    "source_sha256": "ac91b2f5179a1bce9bd6d3e539bcfa540f237859ba21ade0fc8974e2e28d72ec",
+    "spv_sha256": "c29a9333da63bdd914316bf60acfaacdb865a8ee154a446acf2ff3b832c7939c"
   }
 }

@@ -54,4 +54,9 @@ enum { TBO_ART_LIST(TBO_ART_ENUM) TBO_ART_COUNT };
 #define TBO_LANG_ARROW_LEFT 0x201
 #define TBO_LANG_ARROW_RIGHT 0x202
 
+/* The native main menu's renders (src/menu/menu_a.c): renders/main_<n>.png next to the program, n the item
+   (0..10 the game's, 11 Tenkaichi Budokai Online). Optional: a missing picture is not drawn (Port_MenuRenderSize). */
+#define TBO_RENDER_BASE 0x210
+#define TBO_RENDER_COUNT 16
+
 #endif

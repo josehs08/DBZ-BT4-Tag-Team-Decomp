@@ -795,6 +795,14 @@ static int gpu_init(const char *driver) {
            bar once widescreen drew the HUD narrower and the smaller copies came into use). */
         si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
         si.max_lod = (i & 8) ? 16.0f : 0.0f;
+        /* Anisotropic filtering (the setting "anisotropy": 1 off, 2..16 the most samples): only where a pack's
+           smaller copies are used on 3D geometry with the linear filter (bits 0 and 3), so the ground and walls
+           seen at a grazing angle stay sharp. Never on the nearest samplers: Direct3D 12's anisotropic filter is
+           linear in every direction, and those draws need their blocks. Only the picture changes. */
+        if ((i & 9) == 9 && GsDraw_Anisotropy() > 1) {
+            si.enable_anisotropy = true;
+            si.max_anisotropy = (float)GsDraw_Anisotropy();
+        }
         si.address_mode_u = (i & 2) ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         si.address_mode_v = (i & 4) ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
@@ -1583,7 +1591,7 @@ static void vk_frame_end(void) {
             pass = NULL;
             continue;
         }
-        if (d->native == 6) { /* a script mod's look: the picture copied, then drawn back over itself, changed */
+        if (d->native == 6) { /* a script mod's look or the sharpening: the picture copied, then drawn back over itself, changed */
             if (pass != NULL) {
                 SDL_EndGPURenderPass(pass);
                 pass = NULL;
@@ -1614,7 +1622,7 @@ static void vk_frame_end(void) {
                     SDL_GPUTextureLocation from, to;
                     SDL_GPUColorTargetInfo ft;
                     SDL_GPUTextureSamplerBinding fs[3];
-                    float params[16 + GS_LIGHTS * 8];
+                    float params[16 + GS_LIGHTS * 8 + 4];
                     SDL_zero(from);
                     SDL_zero(to);
                     from.texture = sTgCol[d->target];
@@ -1679,6 +1687,10 @@ static void vk_frame_end(void) {
                             o[0] = l->x; o[1] = l->y; o[2] = l->rad; o[3] = l->z;
                             o[4] = l->r; o[5] = l->g; o[6] = l->b; o[7] = l->w;
                         }
+                    }
+                    {   /* sharpening (the setting "sharpen", gs_draw.c grade_add) */
+                        float *o = params + 16 + GS_LIGHTS * 8;
+                        o[0] = (float)d->mode[2] / 100.0f; o[1] = o[2] = o[3] = 0.0f;
                     }
                     SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
                     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -1777,7 +1789,7 @@ static void vk_frame_end(void) {
             ct.store_op = SDL_GPU_STOREOP_STORE;
             cts[1] = ct;
             cts[1].texture = sTgAux[d->target];
-            if (getenv("BT3_GPU_MAGENTA") != NULL) { ct.clear_color.r = 1.0f; ct.clear_color.b = 1.0f; ct.clear_color.a = 1.0f; }
+            if (getenv("BT3_GPU_MAGENTA") != NULL || GsDraw_Cutout()) { ct.clear_color.r = 1.0f; ct.clear_color.b = 1.0f; ct.clear_color.a = 1.0f; }
             dt.texture = sTgDep[d->target];
             dt.load_op = gsTargets[d->target].cleared ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
             dt.store_op = SDL_GPU_STOREOP_STORE;

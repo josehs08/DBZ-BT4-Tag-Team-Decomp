@@ -19,6 +19,8 @@
 #endif
 
 unsigned gPortVBlanks;
+int gPortMenuMode;
+int Port_Setting(const char *name, int def) { (void)name; return def; }
 volatile int gUiPresentW = 1280, gUiPresentH = 896; /* (448 high in HUD units, 640 wide) */
 int Port_NetSession(void) { return 0; }
 int Port_NetActive(void) { return 0; }

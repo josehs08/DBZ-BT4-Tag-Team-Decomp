@@ -88,7 +88,7 @@ def main(p,mac=False):
       ('port/third_party/imgui/LICENSE.txt','dear-imgui.txt'),('port/third_party/newlib_libm/COPYING.NEWLIB','newlib.txt'),
       ('port/third_party/xxhash/LICENSE','xxhash.txt'),('port/third_party/miniaudio/LICENSE','miniaudio.txt'),
       ('port/third_party/miniz/LICENSE','miniz.txt'),('port/third_party/lua/LICENSE','lua.txt'),('port/third_party/monocypher/LICENCE.md','monocypher.txt'),
-      ('port/third_party/voice/LICENSE-opus','opus.txt')]:shutil.copy2(root/source,licenses/target)
+      ('port/third_party/voice/LICENSE-opus','opus.txt'),('port/third_party/cgltf/LICENSE','cgltf.txt')]:shutil.copy2(root/source,licenses/target)
     (licenses/'sdl3.txt').write_text('SDL3: zlib license. https://www.libsdl.org/license.php\n')
     (licenses/'curl.txt').write_text('curl license: https://curl.se/docs/copyright.html\n')
     p.take_fonts(out,licenses);p.take_tbo_art(out,licenses)

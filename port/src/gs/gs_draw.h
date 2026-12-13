@@ -28,6 +28,9 @@ extern int gsScale;
 /* Strength of glare and glow in percent of what the game's passes give (BT3_GLOW=<percent>; F6 / F7 change
    it by 10). Default 60: the user's choice on 2026-10-06 (100 looked too strong at the glare's peaks). */
 #define GLOW_DEFAULT 60
+int GsDraw_Sharpen(void);    /* 0..100: sharpening of the fight's picture (setting "sharpen"; SDL GPU back ends) */
+extern int gsSharpen;        /* its value, -1 before it is read; the settings window sets it */
+int GsDraw_Anisotropy(void); /* 1 = off, else 2..16: a pack's textures on 3D geometry (setting "anisotropy") */
 
 /* A vertex of a draw list, interleaved the way every back end receives it. */
 typedef struct Vtx {
@@ -181,6 +184,7 @@ void GsDraw_WindowDestroy(void); /* failed initialization only */
 /* gs_draw.c: the shared target table's entry for a frame-buffer address (create: one is made if absent,
    with the back end's attachments through GsBackend.targetEnsure). */
 int GsDraw_TargetGet(uint32_t fbp, int create);
+int GsDraw_Cutout(void); /* BT4_CUTOUT: only the fighters, over magenta (a tool for renders) */
 int GsDraw_DateRegion(uint32_t k, int *x, int *y, int *w, int *h); /* what the snapshot at draw k has to cover (0: nothing) */
 
 void GsGpu_TitlePoll(void); /* gs_draw.c */
