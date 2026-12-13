@@ -471,6 +471,7 @@ void ChrView_Term(void) {
  * port's region while the viewer is up (Heap_SetSpill, src/sys/heap.c).
  */
 extern void Heap_SetSpill(s32 on);
+extern s32 gPortNoObjShadow; /* sys/gfxm_d_b.c */
 extern s32 Job_Run(void);
 static s32 sSelViewOn, sSelViewWant = -1, sSelViewAsked = -1;
 
@@ -576,7 +577,9 @@ void SelView_Draw(f32 sx0, f32 sy0, f32 sx1, f32 sy1, f32 wide, f32 yaw, f32 zoo
     Gfx_MarkPass(3);
     StgFx_DrawPreNoCheck();
     Gfx_MarkPass(2);
+    gPortNoObjShadow = 1; /* (the shadow goes through the battle's work areas: in the menu, its own picture) */
     BtlObjDraw_Draw();
+    gPortNoObjShadow = 0;
     Gfx_MarkPass(0);
     Gfx_MarkPass(4);
     Gfx_AddDefaultEnv();

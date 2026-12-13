@@ -105,6 +105,11 @@ s32 BtlObjDraw_IsInList(s32 view, BtlObj *obj) {
 
 /* Shadow pass, over the used list: objects with state flags 0x2 and 0x10, in the views that list them: the flat
    shadow (flag 0x20000000) or the rendered one (flag 0x10000000). Ends by restoring the environment. */
+#ifdef PORT
+/* PC only: no shadows (the model viewer inside the new menus' character select, battle/view_a_d.c: the shadow is
+   drawn through the battle's work areas of the picture, which in a menu are the menu's own picture). */
+s32 gPortNoObjShadow;
+#endif
 void BtlObjDraw_DrawShadows(s32 count) {
     ListNode *node;
     s32 i;
@@ -162,6 +167,9 @@ void BtlObjDraw_Draw(void) {
         if (BtlObjVis_TestFlags(BTL_OBJ_FLAG_FADE)) {
             BtlObjDraw_DrawFadeLists(count);
         }
+#ifdef PORT
+        if (!gPortNoObjShadow)
+#endif
         BtlObjDraw_DrawShadows(count);
         BtlObjDraw_End();
     }
