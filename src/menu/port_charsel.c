@@ -125,6 +125,21 @@ static s32 NuiSel_Chooser(void) {
     return gCharSel->players != 1 ? gCharSel->turn : (gCharSel->side[0]->state == CHARSEL_ST_DONE ? 1 : 0);
 }
 
+/* The middle box shows the chooser's steps after the character (not the grid): with one pad when the chooser is
+   at them; with two pads (both choosing at once) only once neither side needs the grid any more. */
+static s32 sNsCenterPrep = -1;
+static s32 NuiSel_CenterPrep(s32 fs) {
+    s32 i;
+    if (!NuiSel_Preparing(gCharSel->side[fs]->state)) return 0;
+    if (gCharSel->players == 1) {
+        for (i = 0; i < CHARSEL_SIDES; i++) {
+            s32 st = gCharSel->side[i]->state;
+            if (st == CHARSEL_ST_GRID || st == CHARSEL_ST_FORM) return 0;
+        }
+    }
+    return 1;
+}
+
 /* Once a frame, before the loads (menu_c_e.c): the model the choosing side's panel wants. `mayStart`: nothing else
    is being read (a model is asked for only then). */
 void NuiSel_Step(s32 mayStart) {
@@ -209,6 +224,32 @@ static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
         }
     }
 plate:
+    if (NuiSel_Preparing(side->state) && n != sNsCenterPrep) {
+        /* this side prepares while the middle shows the grid (two pads): its option and costume, in its panel */
+        static const char *const optW[3] = {"OPTION ", "OPCI\xC3\x93N ", "OP\xC3\x87\xC3\x83O "};
+        static const char *const noneW[3] = {"NO ITEMS", "SIN OBJETOS", "SEM ITENS"};
+        static const char *const suitW[3] = {"OUTFIT ", "TRAJE ", "TRAJE "};
+        s32 lang = Nui_Lang(), costume, count, k = 0, j, color = side->state == CHARSEL_ST_COLOR;
+        f32 by1 = iy1 - plate - 6.0f, by0 = by1 - 40.0f, bx0 = ix0 + 6.0f * PS_UNIT_X, bx1 = ix1 - 6.0f * PS_UNIT_X;
+        char a[32], b[32];
+        if (side->customPlate <= 0) {
+            for (j = 0; noneW[lang][j]; j++) a[k++] = noneW[lang][j];
+        } else {
+            for (j = 0; optW[lang][j]; j++) a[k++] = optW[lang][j];
+            a[k++] = (char)('0' + side->customPlate % 10);
+        }
+        a[k] = 0;
+        k = 0;
+        for (j = 0; suitW[lang][j]; j++) b[k++] = suitW[lang][j];
+        if (NuiSel_ModelOf(n, &costume, &count) >= 0 && count > 0) {
+            b[k++] = (char)('1' + costume % 10); b[k++] = '/'; b[k++] = (char)('0' + count % 10);
+        }
+        b[k] = 0;
+        Ps_Rect(bx0 + 3.0f * PS_UNIT_X, by0 + 3.0f, bx1 + 3.0f * PS_UNIT_X, by1 + 3.0f, NUI_RED, NUI_RED);
+        Nui_Box(bx0, by0, bx1, by1, 2.0f, ink, NUI_PAPER);
+        Nui_Shout(a, bx0 + 6.0f, by0 + 16.0f, 9.0f, bx1 - bx0 - 12.0f, 0, color ? ink : NUI_RED, color ? 0x60 : 0x80);
+        Nui_Shout(b, bx0 + 6.0f, by1 - 6.0f, 9.0f, bx1 - bx0 - 12.0f, 0, color ? NUI_RED : ink, color ? 0x80 : 0x60);
+    }
     /* the plate: paper for the first player, red for the other */
     Ps_Rect(ix0, iy1 - plate, ix1, iy1 - plate + e, ink, ink);
     Ps_Rect(ix0, iy1 - plate + e, ix1, iy1, n ? NUI_RED : NUI_PAPER, n ? NUI_RED : NUI_PAPER);
@@ -289,7 +330,7 @@ static void NuiSel_Prepare(s32 n, f32 gx0, f32 gy0, f32 gx1, f32 gy1) {
                                             {"1 LUTADOR", "2 ITENS", "3 TRAJE"}};
     static const char *const headW[3] = {"CUSTOMIZATION", "PERSONALIZACI\xC3\x93N", "PERSONALIZA\xC3\x87\xC3\x83O"};
     static const char *const noneW[3] = {"NO ITEMS", "SIN OBJETOS", "SEM ITENS"};
-    static const char *const setW[3] = {"SET ", "SET ", "SET "};
+    static const char *const setW[3] = {"OPTION ", "OPCI\xC3\x93N ", "OP\xC3\x87\xC3\x83O "}; /* (as the game's window says) */
     static const char *const emptyW[3] = {"EMPTY", "VAC\xC3\x8DO", "VAZIO"};
     static const char *const seeW[3] = {"SEE ITEMS", "VER OBJETOS", "VER ITENS"};
     static const char *const suitW[3] = {"OUTFIT", "TRAJE", "TRAJE"};
@@ -391,6 +432,7 @@ void NuiSel_Draw(void) {
         sNsHasFace[0] = sNsHasFace[1] = 0;
     }
     fs = NuiSel_Chooser();
+    sNsCenterPrep = NuiSel_CenterPrep(fs) ? fs : -1; /* (before the panels: they show what the middle does not) */
     t = 0.5f + 0.5f * sinf((f32)sNsFrames * 0.15f);
     Port_MenuPage(52); /* (as the other new menus: the page in the middle, the paper across the window) */
     Port_GsMarker(0x19); /* the game's textures drawn here (chips, portraits) are placed already: the renderer's
@@ -419,7 +461,7 @@ void NuiSel_Draw(void) {
         gx1 = R - 14.0f - pw1 - 8.0f;
     }
     Nui_Box(gx0, gy0, gx1, gy1, 3.0f, ink, white);
-    prep = NuiSel_Preparing(gCharSel->side[fs]->state);
+    prep = NuiSel_CenterPrep(fs);
     if (prep) {
         NuiSel_Prepare(fs, gx0, gy0, gx1, gy1);
         goto vs;
@@ -462,9 +504,11 @@ void NuiSel_Draw(void) {
 
 vs:
     /* VS between the panels, under the grid */
-    Ps_Disc(256.0f, gy1 + 4.0f, 19.0f, ink, ink);
-    Ps_Disc(256.0f, gy1 + 4.0f, 16.0f, NUI_RED, NUI_RED);
-    Nui_Shout("VS", 256.0f, gy1 + 13.0f, 17.0f, 0.0f, 1, white, 0x80);
+    if (!prep) { /* (not over the costumes' row) */
+        Ps_Disc(256.0f, gy1 + 4.0f, 19.0f, ink, ink);
+        Ps_Disc(256.0f, gy1 + 4.0f, 16.0f, NUI_RED, NUI_RED);
+        Nui_Shout("VS", 256.0f, gy1 + 13.0f, 17.0f, 0.0f, 1, white, 0x80);
+    }
 
     /* the forms of the cell under the cursor of the side that is choosing */
     {
