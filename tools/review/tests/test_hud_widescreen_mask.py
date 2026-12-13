@@ -27,7 +27,7 @@ class HudMaskTests(unittest.TestCase):
         condition = source[start + 4:end - 1]
         code = '''#include <assert.h>
 #include <stdint.h>
-static int gsAnchor,gPortMenuMode,sWholeFrame,tbo,hudPanel,type,fst,battleText,wide=1,gGsMainFbp;
+static int gsAnchor,gPortMenuMode,sWholeFrame,tbo,nativeXboxGlyph,hudPanel,type,fst,battleText,wide=1,gGsMainFbp;
 static struct {int tex_is_target,target;} d;
 static struct {uint32_t fbp;} gsTargets[1];
 static int Port_IsWide(void){return wide;}
