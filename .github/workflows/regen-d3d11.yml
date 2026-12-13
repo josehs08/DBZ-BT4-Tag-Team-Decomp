@@ -5,11 +5,15 @@ on:
   push:
     branches: [claude/project-thread-wjfrgc]
     paths: [.github/workflows/regen-d3d11.yml]
+permissions:
+  contents: write
 jobs:
   regen:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: claude/project-thread-wjfrgc
       - name: SPIRV-Cross
         shell: bash
         run: |
@@ -24,6 +28,14 @@ jobs:
           cp port/src/gs/generated/spirv/*.spv port/build/gen/gs/
           SPIRV_CROSS=C:/sc/b/Release/spirv-cross.exe python port/tools/d3d11_shaders.py --generate
           python port/tools/d3d11_shaders.py
+      - name: Commit
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add port/src/gs/generated/shaders_d3d11.h port/src/gs/generated/shaders_d3d11.json
+          git commit -m "Regenerate the D3D11 SM5 shaders for the sharpening pass (grade.frag)"
+          git push origin HEAD:claude/project-thread-wjfrgc
       - uses: actions/upload-artifact@v4
         with:
           name: shaders_d3d11
