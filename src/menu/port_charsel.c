@@ -167,8 +167,11 @@ static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
             char tag[32];
             s32 k = 0, j;
             f32 wide = (Ps_X(512.0f) - Ps_X(0.0f)) / 512.0f;
-            SelView_Draw(Ps_X(ix0), Ps_Y(iy0), Ps_X(ix1), Ps_Y(iy1 - plate), wide, sNsYaw, sNsZoom, sNsDy);
+            f32 fit = (ix1 - ix0) / 190.0f; /* (a narrower panel, as at 4:3: the model smaller, to stay inside) */
+            if (fit > 1.0f) fit = 1.0f;
+            SelView_Draw(Ps_X(ix0), Ps_Y(iy0), Ps_X(ix1), Ps_Y(iy1 - plate), wide, sNsYaw, sNsZoom * fit, sNsDy);
             Port_GsMarker(0x19); /* (the 2D after it: placed already, as above) */
+            NuiSel_Frame(ix0, iy0, ix1, iy1, e, ink); /* (the panel's edge again, sharp over the 3D pass) */
             if (count > 1) { /* which costume, and how to change it */
                 for (j = 0; suit[Nui_Lang()][j]; j++) tag[k++] = suit[Nui_Lang()][j];
                 tag[k++] = ' ';

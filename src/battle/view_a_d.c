@@ -561,7 +561,29 @@ void SelView_Draw(f32 sx0, f32 sy0, f32 sx1, f32 sy1, f32 wide, f32 yaw, f32 zoo
     v->scissorY1 = (s32)sy1;
     gOrbitCam->angles.y = yaw;
     gChrView->stageOn = 0; /* (no backdrop: the panel is behind it) */
-    ChrView_Update();
+    /* ChrView_Update, with the box's scissor put back after the default drawing state (which is the whole
+       screen's): the scene drawn after it, the shadow among it, stays in the box too */
+    OrbitCam_Update(1);
+    gBtlStage->flags |= 1;
+    BtlObj_UpdateAll();
+    BtlObj_UpdateVisibility(0);
+    BtlObj_FinishVisibility(0);
+    BtlStage_Update();
+    BtlScene_Update();
+    Gfx_MarkPass(1);
+    StgModel_Cull(gBtlCamView);
+    StgModel_Draw(gBtlCamView);
+    Gfx_MarkPass(3);
+    StgFx_DrawPreNoCheck();
+    Gfx_MarkPass(2);
+    BtlObjDraw_Draw();
+    Gfx_MarkPass(0);
+    Gfx_MarkPass(4);
+    Gfx_AddDefaultEnv();
+    Dma_AddScissor(v->scissorX0, v->scissorX1, v->scissorY0, v->scissorY1);
+    BtlScene_Draw(1);
+    Ot_Draw();
+    Gfx_MarkPass(0);
     v->scissorX0 = 0; v->scissorX1 = 511; v->scissorY0 = 0; v->scissorY1 = 447;
     View_Apply(v, 1);
 }
