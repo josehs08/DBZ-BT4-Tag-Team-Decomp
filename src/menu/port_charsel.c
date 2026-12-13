@@ -20,9 +20,13 @@ extern void CharSel_SetRowChips(s32 side);
 extern void CharSel_RequestFace(s32 side);
 extern int PortTbo_TextIdLiteral(const char *text, int kind);
 extern f32 sinf(f32 x);
+extern void Port_GsMarker(int effect);
+extern int Port_MenuPart(int part);
 
 static s32 sNsCols = 12; /* the columns the grid was last drawn with (the cursor's moves follow them) */
 static s32 sNsFrames;
+static CharSel *sNsScreen;           /* the screen the marks below are for */
+static s32 sNsHasFace[CHARSEL_SIDES]; /* a portrait was loaded once: until the next one is, it stays up */
 
 /* The screen is ours: the new menus are on and both sides are on the grid or its forms (or done). */
 s32 NuiSel_Active(void) {
@@ -72,7 +76,7 @@ static void NuiSel_Line(char *out, s32 cap, void *file, s32 n) {
 /* A character's chip (section 45: id + 1) over a box. */
 static void NuiSel_Chip(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, u32 tint, s32 alpha) {
     void *res;
-    if (id < 0 || id >= MCHR_EMPTY) return;
+    if (id < 0 || id == MCHR_EMPTY || id + 1 >= Menu_CharacterChipCount(gCharSel->chipPack)) return;
     res = MPACK_AT(gCharSel->chipPack, id + 1);
     Ps_GameTex(res, 0, x0, y0, x1, y1, 0.0f, 0.0f, 1.0f, 1.0f, tint, alpha);
 }
@@ -99,7 +103,9 @@ static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
         f32 a = n ? ix1 : ix0, b = n ? ix0 : ix1, t = 3.0f;
         Ps_Quad(a, iy1 - plate - 40.0f, a, iy1 - plate - 40.0f + t, b, iy0 + 60.0f, b, iy0 + 60.0f + t, ink, ink, ink, ink);
     }
-    if ((side->flags & CHARSEL_SIDE_FACE_READY) && gCharSel->faceRes[n] != NULL && gCharSel->faceAlpha[n] > 0.0f) {
+    if (side->flags & CHARSEL_SIDE_FACE_READY) sNsHasFace[n] = 1;
+    if (sNsHasFace[n] && gCharSel->faceRes[n] != NULL) {
+        s32 ready = (side->flags & CHARSEL_SIDE_FACE_READY) != 0;
         void *face = gCharSel->faceRes[n];
         f32 tw = (f32)Ps_GameTexW(face, 0), th = (f32)Ps_GameTexH(face, 0), h, w, cx = (ix0 + ix1) * 0.5f, ax0, ax1, u0 = 0.0f, u1 = 1.0f;
         if (tw > 0.0f && th > 0.0f) {
@@ -110,7 +116,7 @@ static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
             if (ax1 > ix1) { u1 = 1.0f - (ax1 - ix1) / w; ax1 = ix1; }
             if (n) { f32 k = u0; u0 = u1; u1 = k; } /* (mirrored: facing the middle) */
             Ps_GameTex(face, 0, ax0, iy0, ax1, iy1 - plate, u0, 0.0f, u1, (iy1 - plate - iy0) / h, PS_PLAIN,
-                       (s32)(128.0f * gCharSel->faceAlpha[n]));
+                       ready ? 0x80 : 0x50); /* (the one before, fainter, while the new one loads) */
         }
     }
     /* the plate: paper for the first player, red for the other */
@@ -161,8 +167,15 @@ void NuiSel_Draw(void) {
     char line[96];
 
     sNsFrames++;
+    if (sNsScreen != gCharSel) { /* (a new visit: no portrait yet) */
+        sNsScreen = gCharSel;
+        sNsHasFace[0] = sNsHasFace[1] = 0;
+    }
+    fs = gCharSel->players != 1 ? gCharSel->turn : (gCharSel->side[0]->state == CHARSEL_ST_DONE ? 1 : 0);
     t = 0.5f + 0.5f * sinf((f32)sNsFrames * 0.15f);
     Port_MenuPage(52); /* (as the other new menus: the page in the middle, the paper across the window) */
+    Port_GsMarker(0x19); /* the game's textures drawn here (chips, portraits) are placed already: the renderer's
+                            widescreen moves of the game's 2D (gs_draw.c, gsAnchor 20) are left out */
     Ps_PageSet();
     Ps_SetShift(0);
     L = Ps_Left();
@@ -187,7 +200,7 @@ void NuiSel_Draw(void) {
         x = gx0 + pad * PS_UNIT_X + (f32)(i % cols) * (cw + gap * PS_UNIT_X);
         y = gy0 + pad + (f32)(i / cols) * (ch + gap);
         if (id == MCHR_EMPTY) continue;
-        if (id < MCHR_RANDOM) real++;
+        if (id < MCHR_RANDOM || id > MCHR_EMPTY) real++;
         Ps_Rect(x - PS_UNIT_X, y - 1.0f, x + cw + PS_UNIT_X, y + ch + 1.0f, ink, ink);
         NuiSel_Chip(id, x, y, x + cw, y + ch, id == MCHR_LOCKED ? 0x505050 : PS_PLAIN, 0x80);
     }
@@ -195,17 +208,21 @@ void NuiSel_Draw(void) {
     for (n = CHARSEL_SIDES - 1; n >= 0; n--) {
         CharSelSide *side = gCharSel->side[n];
         s32 idx = side->col + side->row * MCHR_COLS;
-        f32 e = n == 0 ? 2.0f + t : 2.0f;
+        f32 e = 2.0f + t;
         if (idx < 0 || idx >= count) continue;
         if (n == 1 && gCharSel->players != 1 && gCharSel->turn == 0 && side->state != CHARSEL_ST_DONE) continue;
         x = gx0 + pad * PS_UNIT_X + (f32)(idx % cols) * (cw + gap * PS_UNIT_X);
         y = gy0 + pad + (f32)(idx / cols) * (ch + gap);
-        if (n == 0) {
+        if (side->state == CHARSEL_ST_DONE || side->state == CHARSEL_ST_FORM && n != fs) {
+            /* a side that has chosen: a still black frame with a corner tab in its colour */
+            NuiSel_Frame(x, y, x + cw, y + ch, 2.0f, ink);
+            Ps_Rect(n ? x + cw - 5.0f * PS_UNIT_X : x, y, n ? x + cw : x + 5.0f * PS_UNIT_X, y + 5.0f, n ? NUI_RED : ink, n ? NUI_RED : ink);
+        } else if (n == 0) { /* the first player choosing: red, beating */
             NuiSel_Frame(x, y, x + cw, y + ch, e, NUI_RED);
             NuiSel_Frame(x - e * PS_UNIT_X, y - e, x + cw + e * PS_UNIT_X, y + ch + e, 1.0f, ink);
-        } else {
-            NuiSel_Frame(x + 1.5f * PS_UNIT_X, y + 1.5f, x + cw - 1.5f * PS_UNIT_X, y + ch - 1.5f, 1.5f, ink);
-            NuiSel_Frame(x, y, x + cw, y + ch, 1.5f, NUI_RED);
+        } else { /* the rival choosing: black, beating, a red edge */
+            NuiSel_Frame(x, y, x + cw, y + ch, e, ink);
+            NuiSel_Frame(x - e * PS_UNIT_X, y - e, x + cw + e * PS_UNIT_X, y + ch + e, 1.5f, NUI_RED);
         }
     }
 
@@ -215,7 +232,6 @@ void NuiSel_Draw(void) {
     Nui_Shout("VS", 256.0f, gy1 + 13.0f, 17.0f, 0.0f, 1, white, 0x80);
 
     /* the forms of the cell under the cursor of the side that is choosing */
-    fs = gCharSel->players != 1 ? gCharSel->turn : (gCharSel->side[0]->state == CHARSEL_ST_DONE ? 1 : 0);
     {
         CharSelSide *side = gCharSel->side[fs];
         s32 idx = side->col + side->row * MCHR_COLS;
@@ -226,7 +242,8 @@ void NuiSel_Draw(void) {
             for (i = 0; i < cell->formCount && i < 7; i++) {
                 s32 on = side->state == CHARSEL_ST_FORM && side->form == i;
                 f32 bw, chipW = (fy1 - fy0 - 4.0f) * PS_UNIT_X * 0.9f;
-                NuiSel_Line(line, sizeof(line), gCharSel->nameText, cell->form[i]);
+                NuiSel_Line(line, sizeof(line), gCharSel->formText, cell->form[i]); /* (section 44: the forms' names) */
+                if (!line[0]) NuiSel_Line(line, sizeof(line), gCharSel->nameText, cell->form[i]);
                 bw = chipW + 10.0f + Nui_Shout(line, -9999.0f, -9999.0f, 9.0f, 90.0f, 0, ink, 0);
                 if (fx + bw > R - 14.0f) break;
                 if (on) Ps_Rect(fx + 3.0f * PS_UNIT_X, fy0 + 3.0f, fx + bw + 3.0f * PS_UNIT_X, fy1 + 3.0f, NUI_RED, NUI_RED);
@@ -261,6 +278,11 @@ void NuiSel_Draw(void) {
         bx -= w + 10.0f;
         Ps_Disc(bx, 425.0f, 6.5f, ink, ink);
         Ps_Button(0, bx, 425.0f, 13.0f);
+    }
+    { /* the part that was set before, marked again (it is remembered, so a mark of its own goes in between) */
+        s32 prev = Port_MenuPart(-1);
+        if (prev == -1) Port_GsMarker(0x13); /* (none was set: the plain one) */
+        else Port_MenuPart(prev);
     }
     Port_MenuPage(3); /* (back to the screen's own page for what is drawn after: the windows) */
 }
