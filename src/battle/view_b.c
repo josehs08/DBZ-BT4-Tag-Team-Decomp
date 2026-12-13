@@ -1,7 +1,11 @@
 #include "common.h"
+#include "battle/bt4_balance.h"
 #include "battle/view_a.h"
 #include "battle/view_b.h"
 #include "menu/port_screen.h"
+#ifdef PORT
+#include "bt4_goku_costumes.h"
+#endif
 #include <stdio.h>
 
 /*
@@ -368,7 +372,7 @@ void Bt4Costume_FixArrows(Flash *flash) {
     Flash_ClipSetFlags(flash, &ref, 4, 1);
 }
 
-void Bt4Costume_AttachCaption(Flash *flash, FlashRef *ref, s32 number, s32 total,
+void Bt4Costume_AttachCaption(Flash *flash, FlashRef *ref, s32 chara, s32 number, s32 total,
                               const u16 *name, void *storage) {
     Bt4CostumeCaption *caption = NULL;
     s32 i,pick=0;
@@ -379,7 +383,9 @@ void Bt4Costume_AttachCaption(Flash *flash, FlashRef *ref, s32 number, s32 total
     if(!caption)caption=&sCostumeCaptions[pick];
     caption->key=storage;caption->stamp=++sCostumeCaptionStamp;
     caption->number=number;caption->total=total;
-    {
+    if (Bt4Costume_IsGohanSaiyaman(chara, number - 1)) {
+        strcpy(caption->name,"Traje negro de Saiyaman");
+    } else {
         const u32 *row=*(const u32 **)((const u8 *)storage+4);
         u32 offset=(u32)name-(u32)row;
         /* A costume name is a short line in the current character's table.
@@ -392,7 +398,9 @@ void Bt4Costume_AttachCaption(Flash *flash, FlashRef *ref, s32 number, s32 total
             }
             name=NULL;
         }
-        Bt4Costume_Utf8(caption->name,name);
+        /* The third native Ginyu model is his appearance in Tagoma's body. */
+        if (chara == BT4_GINYU && number == BT4_GINYU_TAGOMA_OUTFIT + 1) strcpy(caption->name, "Tagoma");
+        else Bt4Costume_Utf8(caption->name,name);
     }
     Flash_ClipSetFlags(flash, ref, 0x800, 1);
     Flash_ClipSetCallbackC(flash, ref, Bt4Costume_DrawCaption, caption);

@@ -9,7 +9,9 @@
  */
 #include <ctype.h>
 #include <stdint.h>
+#include "bt4_goku_costumes.h"
 #include <stdio.h>
+#include "port_asset_bank.h"
 #include <stdlib.h>
 #include <string.h>
 #include "plat_stages.h"
@@ -36,6 +38,7 @@ char gPortMoviePath[512]; /* host path of the movie file opened last */
 int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size);
 extern void *Port_LowAlloc(size_t size); /* plat_mem.c */
 extern void Port_LowFree(void *addr);
+extern const char *Port_ModRedirect(const char *rel); /* plat_mods.c */
 
 static const char *root(void) {
     const char *r = getenv("BT3_DATA");
@@ -130,14 +133,12 @@ int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size) {
         fp=fopen(out,"rb");if(fp){fclose(fp);return 1;}
     }
     snprintf(out, (size_t)size, "%s/mods/%s", root(), rel);
-    fp = fopen(out, "rb");
+    fp = getenv("BT4_SAFE_MODE") ? NULL : fopen(out, "rb");
     if (fp == NULL) {
         snprintf(out, (size_t)size, "%s/%s", root(), rel);
         fp = fopen(out, "rb");
     }
-    if (fp == NULL) {
-        return 0;
-    }
+    if (fp == NULL) return Port_BankSize(out) >= 0;
     fclose(fp);
     return 1;
 }
@@ -166,10 +167,56 @@ int ADXF_GetPtStat(int ptid) {
     return sPartDir[ptid & 7][0] != '\0' ? STAT_READEND : STAT_STOP;
 }
 
+int Port_GokuCostumesReady(void) {
+    static int ready;
+    int index;
+
+    if (ready != 0) {
+        return ready > 0;
+    }
+    for (index = 0; index < BT4_GOKU_COSTUME_FILE_COUNT; ++index) {
+        char relative[96], path[512];
+        FILE *file;
+
+        snprintf(relative, sizeof(relative), BT4_GOKU_COSTUME_PATH "%02d.bin", index);
+        Port_GokuCostumePath(relative, path, sizeof(path));
+        file = fopen(path, "rb");
+        if (file == NULL) {
+            ready = -1;
+            return 0;
+        }
+        fclose(file);
+    }
+    ready = 1;
+    return 1;
+}
+
+int Port_GohanSaiyamanReady(void) {
+    static int checked, ready;
+    extern int Port_NetSession(void);
+    int i;
+    /* The offline fixture uses the same assets and transitions as the game.
+       Online selection requires a separate, authenticated account grant. */
+    if (Port_NetSession() || !getenv("BT4_RENDER_TEST") || !getenv("BT4_QA_GOHAN_OUTFIT")) return 0;
+    if (checked) return ready;
+    checked = 1;
+    for (i = 0; i < BT4_GOHAN_SAIYAMAN_FILE_COUNT; ++i) {
+        char relative[64];
+        snprintf(relative, sizeof(relative), "pzs4us3/%05d.bin", BT4_GOHAN_SAIYAMAN_PART_INDEX + i);
+        if (Port_FileSize(relative) <= 0) return 0;
+    }
+    return ready = 1;
+}
+
 void *ADXF_OpenAfs(int ptid, int flid) {
     char rel[128];
 
-    snprintf(rel, sizeof(rel), "%s/%05d.bin", sPartDir[ptid & 7], flid);
+    if (ptid == 3 && flid >= BT4_GOKU_COSTUME_PART_INDEX &&
+        flid < BT4_GOKU_COSTUME_PART_INDEX + BT4_GOKU_COSTUME_FILE_COUNT) {
+        snprintf(rel, sizeof(rel), BT4_GOKU_COSTUME_PATH "%02d.bin", flid - BT4_GOKU_COSTUME_PART_INDEX);
+    } else {
+        snprintf(rel, sizeof(rel), "%s/%05d.bin", sPartDir[ptid & 7], flid);
+    }
     return open_rel(rel);
 }
 
