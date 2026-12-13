@@ -759,6 +759,15 @@ static const char *const sNmLine[3][12] = {
      "Recordes, m\xC3\xBAsicas e tudo o que voc\xC3\xAA conquistou.", "A hist\xC3\xB3ria e o perfil de cada lutador.",
      "Configura\xC3\xA7\xC3\xB5" "es do jogo e salvamento.", "Fa\xC3\xA7" "a um pedido ao drag\xC3\xA3o eterno.", "Salas online, partidas r\xC3\xA1pidas, equipes e torneios."},
 };
+static const char *const sNmShout[3][12] = { /* the caption of the panel, by item */
+    {"KAMEHAMEHA!", "TO THE LIMIT!", "TOURNAMENT!", "FIGHT!", "ONLINE!", "POWER UP!", "TRAINING!", "RECORDS!",
+     "PROFILES!", "SETTINGS", "ARISE, SHENRON!", "ONLINE!"},
+    {"\xC2\xA1KAMEHAMEHA!", "\xC2\xA1AL L\xC3\x8DMITE!", "\xC2\xA1AL TORNEO!", "\xC2\xA1A PELEAR!", "\xC2\xA1EN L\xC3\x8DNEA!",
+     "\xC2\xA1M\xC3\x81S FUERTE!", "\xC2\xA1A ENTRENAR!", "\xC2\xA1R\xC3\x89" "CORDS!", "\xC2\xA1PERFILES!", "AJUSTES",
+     "\xC2\xA1SAL, SHENLONG!", "\xC2\xA1EN L\xC3\x8DNEA!"},
+    {"KAMEHAMEHA!", "AO LIMITE!", "AO TORNEIO!", "LUTEM!", "ONLINE!", "MAIS FORTE!", "TREINAR!", "RECORDES!",
+     "PERFIS!", "AJUSTES", "APARE\xC3\x87" "A, SHENLONG!", "ONLINE!"},
+};
 static const char *const sNmWords[3][3] = { /* the title, confirm, back */
     {"Main Menu", "Enter", "Back"},
     {"Men\xC3\xBA principal", "Elegir", "Volver"},
@@ -852,36 +861,20 @@ static s32 MainMenu_NativeRun(void) {
 
         Nui_Ground(frames);
 
-        /* the chosen mode's name, very large and faint, behind (it comes in from the right when the cursor moves) */
-        name = sNmName[lang][item];
-        Nui_Upper(upper, name, sizeof(upper));
+        /* the panel on the right: the chosen mode's picture (renders/main_<item>.png, optional) in ink, coming in
+           when the cursor moves, and its caption */
         t = frames - changed < 16 ? (f32)(frames - changed) / 16.0f : 1.0f;
-        Nui_Text(upper, right - 18.0f + (1.0f - t) * 24.0f, 250.0f, 64.0f, right - left - 250.0f, 2,
-                            Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), (s32)(14.0f * t));
+        Nui_Panel(TBO_RENDER_BASE + item, Port_MenuRenderSize(item), sNmShout[lang][item], t, (s32)(128.0f * in));
 
-        /* the chosen mode's render (renders/main_<item>.png, optional), standing on the right over the glow; it
-           slides in and fades up when the cursor moves */
-        {
-            s32 size = Port_MenuRenderSize(item);
-            if (size != 0) {
-                /* between the dragon balls (y 50) and the line above the prompts (y 376), off the right edge */
-                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 310.0f, w, cx, feet = 372.0f;
-                w = h * pw / ph * 0.857f;
-                if (w > (right - left) * 0.42f) { h *= (right - left) * 0.42f / w; w = (right - left) * 0.42f; }
-                cx = right - 70.0f - w * 0.5f + (1.0f - t) * 30.0f;
-                Ps_Sprite(TBO_RENDER_BASE + item, cx - w * 0.5f, feet - h, cx + w * 0.5f, feet,
-                          0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, (s32)(128.0f * t * in));
-            }
-        }
-
-        /* the heading, the dragon balls of the save */
+        /* the heading, the dragon balls of the save (red: found) */
         Nui_Heading(sNmWords[lang][0], NULL);
         {
-            f32 bx = right - 24.0f;
+            f32 bx = x0 + 212.0f;
             for (i = 6; i >= 0; i--) { /* (right to left) */
                 s32 lit = (gSaveData->unlockFlags >> i) & 1;
-                Ps_Disc(bx, 42.0f, 5.0f, lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80), lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
-                bx -= 15.0f;
+                Ps_Disc(bx, 56.0f, 4.0f, NUI_INK, NUI_INK);
+                Ps_Disc(bx, 56.0f, 2.8f, lit ? NUI_RED : NUI_PAPER, lit ? NUI_RED : NUI_PAPER);
+                bx -= 10.0f;
             }
         }
 

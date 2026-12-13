@@ -81,6 +81,12 @@ the same entries and make the same choices; the game's own menus are used in
 online sessions and when the option is off (`native_main_menu`,
 `BT3_NATIVE_MENU`). Duel's "Battle settings" opens the disc's menu.
 
+They are drawn in a manga style: paper, ink and screen tone with red accents,
+the list on the left, a panel on the right with the entry's picture in ink
+(grey with more contrast, whatever colours the PNG has) and a speech balloon
+with the description and the prompts. Titles use the display face of
+`fonts.tsv` (use 8: Bangers, SIL Open Font License); without one, the Menu font.
+
 ### Renders
 
 Each entry can show a picture on the right: `renders/main_<n>.png` next to the

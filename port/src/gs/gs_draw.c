@@ -795,6 +795,21 @@ static GsTex tbo_texture(uint32_t id) {
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
     }
+    if (id == TBO_MANGA_TONE) { /* round black dots, 16 texels apart, their edges soft */
+        static GsTex tone;
+        if (tone == 0 && sBackend->texSlotsLeft() > 0) {
+            uint32_t *dots = malloc(512u * 512u * 4u), tx, ty;
+            for (ty = 0; dots != NULL && ty < 512; ty++) {
+                for (tx = 0; tx < 512; tx++) {
+                    float dx = (float)(tx % 16) - 7.5f, dy = (float)(ty % 16) - 7.5f, d = sqrtf(dx * dx + dy * dy);
+                    float cover = d < 2.0f ? 1.0f : d > 3.0f ? 0.0f : 3.0f - d;
+                    dots[ty * 512 + tx] = 0x111111u | ((uint32_t)(cover * 128.0f + 0.5f) << 24);
+                }
+            }
+            if (dots != NULL) tone = tbo_upload(dots, 512, 512);
+        }
+        return tone != 0 ? tone : gsWhite;
+    }
     if (id >= TBO_CHARA_BASE && id < TBO_CHARA_BASE + TBO_CHARA_SLOTS) {
         int slot = (int)(id - TBO_CHARA_BASE);
         if (sChara[slot].tex == 0 && sChara[slot].px != NULL && sBackend->texSlotsLeft() > 0) {
@@ -871,6 +886,11 @@ static GsTex tbo_texture(uint32_t id) {
             }
             a = (imageAlpha * 128 + 127) / 255; /* the GS's alpha: 0x80 is opaque */
             px[y * w + x] = (uint32_t)c[0] | ((uint32_t)c[1] << 8) | ((uint32_t)c[2] << 16) | (a << 24);
+            if (renderArt) { /* the new menus draw their pictures in ink: grey, with more contrast */
+                float g = ((float)c[0] * 0.3f + (float)c[1] * 0.59f + (float)c[2] * 0.11f - 128.0f) * 1.6f + 128.0f;
+                uint32_t v = g < 0.0f ? 0u : g > 255.0f ? 255u : (uint32_t)(g * 1.05f > 255.0f ? 255.0f : g * 1.05f);
+                px[y * w + x] = v | (v << 8) | (v << 16) | (a << 24);
+            }
             /* the window: its inside is bands of two teals, which fall anywhere under the lines at the sizes it is
                drawn (src/menu/port_tbo.c, Tb_Panel). Every teal pixel is the darker one; the frame (grey, nearly
                black) is not teal and stays, its round corners with it. */

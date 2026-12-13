@@ -64,4 +64,7 @@ enum { TBO_ART_LIST(TBO_ART_ENUM) TBO_ART_COUNT };
 #define TBO_CHARA_BASE 0x230
 #define TBO_CHARA_SLOTS 4
 
+/* The new menus' screen tone: a sheet of round dots made by the program (port/src/gs/gs_draw.c). */
+#define TBO_MANGA_TONE 0x240
+
 #endif

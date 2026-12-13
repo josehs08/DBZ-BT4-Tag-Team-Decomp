@@ -148,22 +148,16 @@ static s32 DuelMenu_NativeRun(void) {
         in = 1.0f - (1.0f - t) * (1.0f - t);
         slide = (1.0f - in) * -30.0f;
         Nui_Ground(frames);
-        {   /* the duel's render (renders/main_3.png, as on the main menu), on the right */
-            s32 size = Port_MenuRenderSize(3);
+        {   /* the panel on the right with the duel's picture (renders/main_3.png, as on the main menu) */
+            static const char *const shout[3] = {"FIGHT!", "\xC2\xA1A PELEAR!", "LUTEM!"};
             f32 a = frames < 20 ? (f32)frames / 20.0f : 1.0f;
-            if (size != 0) {
-                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 310.0f, w, cx, feet = 372.0f;
-                w = h * pw / ph * 0.857f;
-                if (w > (right - Ps_Left()) * 0.42f) { h *= (right - Ps_Left()) * 0.42f / w; w = (right - Ps_Left()) * 0.42f; }
-                cx = right - 70.0f - w * 0.5f;
-                Ps_Sprite(TBO_RENDER_BASE + 3, cx - w * 0.5f, feet - h, cx + w * 0.5f, feet, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN,
-                          (s32)(128.0f * a));
-            }
+            Nui_Panel(TBO_RENDER_BASE + 3, Port_MenuRenderSize(3), shout[lang], a, (s32)(128.0f * a));
         }
         Nui_Heading(sDnTitle[lang], crumb);
-        for (i = 0; i < 3 && level > 0; i++) { /* (the steps: a dot per level, the current one lit) */
-            Ps_Disc(right - 24.0f - 15.0f * (f32)(2 - i), 42.0f, 4.0f, i <= level ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80),
-                    i <= level ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
+        for (i = 0; i < 3 && level > 0; i++) { /* (the steps: a dot per level, the current one red) */
+            f32 dx = Nui_X0() + 212.0f - 10.0f * (f32)(2 - i);
+            Ps_Disc(dx, 56.0f, 4.0f, NUI_INK, NUI_INK);
+            Ps_Disc(dx, 56.0f, 2.8f, i <= level ? NUI_RED : NUI_PAPER, i <= level ? NUI_RED : NUI_PAPER);
         }
         Nui_List(labels, count, cur, dim, &selY, frames, slide, 0x80);
         Nui_Foot(line, sDnWords[lang][0], sDnWords[lang][1]);

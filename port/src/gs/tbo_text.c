@@ -44,8 +44,8 @@ unsigned PortTbo_TextGeneration(void){return MenuText_LineGeneration();}
 
 /* The size the letters are drawn at, by kind (capitals, in pixels: the screens show them smaller, from smaller
    copies), and the outline's thickness: as the letter sheet had it, about a 16th of the capitals. */
-static int line_cap(int kind) { return kind == 0 ? 80 : 48; }
-static int line_outline(int kind) { return kind == 0 ? 3 : 2; }
+static int line_cap(int kind) { return kind == 0 || kind == 3 ? 80 : 48; }
+static int line_outline(int kind) { return kind == 0 || kind == 3 ? 3 : 2; }
 /* Keep the fill and outline on aligned, power-of-two rows. Otherwise their
  * shared edge drifts through odd mip heights and clips short menu labels. */
 static int line_extent(int value){int size=1;while(size<value&&size<16384)size*=2;return size;}
@@ -75,7 +75,7 @@ static int text_id(const char *text, int kind, int translate) {
     uint64_t now = SDL_GetTicks();
     int i, spare = -1, id = -1;
 
-    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 2) {
+    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 3) { /* (3: the new menus' display face) */
         return -1;
     }
     {   /* a line of the menu in the chosen language (translations/port/<language>.json; as it is without one), here
@@ -120,7 +120,7 @@ int PortTbo_TextIdLiteral(const char *text,int kind){return text_id(text,kind,0)
 static int text_measure(const char *text, int kind, int translate) {
     if(translate)text=PortOnline_Text(text);
     int w, h, base, cap, adv;
-    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 1) {
+    if (text == NULL || text[0] == '\0' || kind < 0 || kind > 3 || kind == 2) {
         return 0;
     }
     {

@@ -370,11 +370,11 @@ static int face_kern(const Face *f, int a, int b) { return stbtt_GetGlyphKernAdv
 
 /* ------------------------------------------------------------------------------------------ the font list */
 
-enum { FONT_MENU = 1, FONT_DIALOGUE = 2, FONT_BATTLE = 3 };
+enum { FONT_MENU = 1, FONT_DIALOGUE = 2, FONT_BATTLE = 3, FONT_DISPLAY = 4 }; /* (4: the new menus' titles, fonts.tsv use 8) */
 typedef struct MenuFont {
     char file[256], name[256];
     int id;
-    unsigned char uses[FONT_BATTLE + 1]; /* one entry for each numbered use in fonts.tsv */
+    unsigned char uses[FONT_DISPLAY + 1]; /* one entry for each numbered use in fonts.tsv */
 } MenuFont;
 static MenuFont *sFonts;
 static int sFontCount, sFontsLoaded, sLabelsThere;
@@ -593,12 +593,13 @@ static void fonts_read(void) {
             *usage++ = '\0';
             v = strtol(usage, &end, 10);
             while (*end == ' ' || *end == '\r' || *end == '\n') { end++; }
-            bits = end == usage || *end != '\0' || v < 1 || v > 7 ? 0 : (int)v;
+            bits = end == usage || *end != '\0' || v < 1 || v > 15 ? 0 : (int)v;
         }
         memset(font.uses, 0, sizeof(font.uses));
         font.uses[FONT_MENU] = (bits & 1) != 0;
         font.uses[FONT_DIALOGUE] = (bits & 2) != 0;
         font.uses[FONT_BATTLE] = (bits & 4) != 0;
+        font.uses[FONT_DISPLAY] = (bits & 8) != 0;
         if (bits == 0) { continue; }
         n = strlen(line);
         if (!n || n >= sizeof(font.file) || line[0] == '/' || strchr(line, '\\') || strchr(line, ':') ||
@@ -2252,14 +2253,20 @@ int MenuText_MapGlyph(int tbp, int cbp, int width, int height,
    headings and buttons with the Menu font, its talk box with the Dialogue / UI font, and with a setting on
    "Original" with the first font of fonts.tsv for that use (any font of the list if none is for it). Each of the
    two kinds keeps its own copy of its font, opened when first needed and again when the setting changes. */
-static Face sLineFace[2];
-static int sLineChoice[2];       /* the font in sLineFace (0: none) */
+static Face sLineFace[3];  /* [2]: kind 3, the display face of the new menus */
+static int sLineChoice[3];       /* the font in sLineFace (0: none) */
 static uint32_t sLineGeneration; /* changes when one of the two changes */
 
 static int line_choice(int kind) {
     int choice = kind == 0 ? sFontChoice : sSharedChoice, i;
     int role = kind == 0 ? FONT_MENU : FONT_DIALOGUE;
     menu_text_fonts();
+    if (kind == 3) { /* the first font for titles; without one, the Menu font */
+        for (i = 0; i < sFontCount; i++) {
+            if (sFonts[i].uses[FONT_DISPLAY]) { return i + 1; }
+        }
+        return line_choice(0);
+    }
     if (kind == 0 && choice == 0 && sBootAwaitLanguage && sWantedId != 0) choice = font_by_id(sWantedId);
     if (choice > 0 && choice <= sFontCount && sFonts[choice - 1].uses[role]) { return choice; }
     for (i = 0; i < sFontCount; i++) {
@@ -2273,17 +2280,17 @@ static int line_choice(int kind) {
 
 /* (with the lock held) */
 static Face *line_face(int kind) {
-    int tries;
+    int tries, slot = kind == 3 ? 2 : kind;
     for (tries = 0; tries < 4; tries++) { /* (a font that cannot be used is taken off the list: the next one) */
         int choice = line_choice(kind);
-        if (choice == sLineChoice[kind]) { break; }
-        face_close(&sLineFace[kind]);
-        sLineChoice[kind] = 0;
+        if (choice == sLineChoice[slot]) { break; }
+        face_close(&sLineFace[slot]);
+        sLineChoice[slot] = 0;
         sLineGeneration++;
         if (choice == 0) { break; }
-        if (font_open(&sLineFace[kind], choice)) { sLineChoice[kind] = choice; }
+        if (font_open(&sLineFace[slot], choice)) { sLineChoice[slot] = choice; }
     }
-    return sLineChoice[kind] != 0 ? &sLineFace[kind] : NULL;
+    return sLineChoice[slot] != 0 ? &sLineFace[slot] : NULL;
 }
 
 /* The next character of UTF-8 text, 0 at its end; a malformed or control character is a question mark. */
@@ -2372,7 +2379,7 @@ uint32_t MenuText_LineGeneration(void) {
 
 int MenuText_LineMeasure(int kind, const char *text, int cap, int pad, int *w, int *h, int *base) {
     int r;
-    if (kind < 0 || kind > 1) { return 0; }
+    if (kind < 0 || kind > 3 || kind == 2) { return 0; }
     pthread_mutex_lock(&sLock);
     r = line_layout(kind, text, cap, pad, NULL, w, h, base);
     pthread_mutex_unlock(&sLock);
@@ -2381,7 +2388,7 @@ int MenuText_LineMeasure(int kind, const char *text, int cap, int pad, int *w, i
 
 uint8_t *MenuText_LineRender(int kind, const char *text, int cap, int pad, int *w, int *h, int *base) {
     uint8_t *px = NULL;
-    if (kind < 0 || kind > 1) { return NULL; }
+    if (kind < 0 || kind > 3 || kind == 2) { return NULL; }
     pthread_mutex_lock(&sLock);
     if (line_layout(kind, text, cap, pad, &px, w, h, base) == 0) {
         free(px);
