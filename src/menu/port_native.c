@@ -83,7 +83,7 @@ f32 Nui_ColW(void) {
 
 /* A line in the display face (Bangers, fonts.tsv use 8; kind 3 of gs/tbo_text.c), as Nui_Text. */
 f32 Nui_Shout(const char *str, f32 x, f32 base, f32 cap, f32 width, s32 align, u32 color, s32 alpha) {
-    s32 id = str[0] ? PortTbo_TextIdLiteral(str, 3) : -1;
+    s32 id = str[0] ? PortTbo_TextIdLiteral(str, 5) /* (the display face, gs/tbo_text.c) */ : -1;
     f32 fit = 1.0f, w;
     if (id < 0) return Nui_Text(str, x, base, cap, width, align, color, alpha); /* (no display face: the menu's) */
     w = (f32)PortTbo_TextInfo(id, 0) / 1000.0f * cap * PS_UNIT_X;
