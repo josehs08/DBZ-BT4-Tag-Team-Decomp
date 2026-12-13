@@ -122,8 +122,18 @@ static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
     /* the plate: paper for the first player, red for the other */
     Ps_Rect(ix0, iy1 - plate, ix1, iy1 - plate + e, ink, ink);
     Ps_Rect(ix0, iy1 - plate + e, ix1, iy1, n ? NUI_RED : NUI_PAPER, n ? NUI_RED : NUI_PAPER);
-    Nui_Text(who[Nui_Lang()][n], n ? ix1 - 7.0f : ix0 + 7.0f, iy1 - plate + 14.0f, 6.0f, 0.0f, n ? 2 : 0, n ? white : NUI_RED, 0x80);
-    NuiSel_Line(name, sizeof(name), gCharSel->nameText, side->chara);
+    {   /* who, and the form's own name when it has one (the chosen one once the side is done) */
+        s32 chara = side->state == CHARSEL_ST_DONE ? side->picked : side->chara;
+        char form[96], label[160];
+        s32 k = 0, j;
+        NuiSel_Line(form, sizeof(form), (side->flags & CHARSEL_SIDE_FORMS) ? gCharSel->formText : NULL, chara);
+        for (j = 0; who[Nui_Lang()][n][j] && k < 150; j++) label[k++] = who[Nui_Lang()][n][j];
+        if (form[0]) { label[k++] = ' '; label[k++] = '/'; label[k++] = ' '; for (j = 0; form[j] && k < 158; j++) label[k++] = form[j]; }
+        label[k] = 0;
+        Nui_Text(label, n ? ix1 - 7.0f : ix0 + 7.0f, iy1 - plate + 14.0f, 6.0f, ix1 - ix0 - 14.0f, n ? 2 : 0, n ? white : NUI_RED, 0x80);
+        side = gCharSel->side[n];
+        NuiSel_Line(name, sizeof(name), gCharSel->nameText, chara);
+    }
     if (name[0]) {
         Nui_Shout(name, n ? ix1 - 7.0f : ix0 + 7.0f, iy1 - 8.0f, 13.0f, ix1 - ix0 - 14.0f, n ? 2 : 0, n ? white : ink, 0x80);
     }
@@ -162,7 +172,7 @@ void NuiSel_Draw(void) {
     static const char *const forms[3] = {"FORMS", "FORMAS", "FORMAS"};
     static const char *const words[3][3] = {{"CHOOSE", "BACK", "fighters"}, {"ELEGIR", "VOLVER", "luchadores"}, {"ESCOLHER", "VOLTAR", "lutadores"}};
     s32 lang = Nui_Lang(), count, cols, i, n, fs, real = 0;
-    f32 L, R, pw, gx0, gx1, gy0 = 46.0f, gy1 = 352.0f, cw, ch, gap = 2.0f, pad = 5.0f, x, y, t;
+    f32 L, R, pw, gx0, gx1, gy0 = 46.0f, gy1 = 352.0f, cw, ch, gap = 2.0f, pad = 7.0f, x, y, t, top;
     u32 ink = NUI_INK, white = Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80);
     char line[96];
 
@@ -194,11 +204,13 @@ void NuiSel_Draw(void) {
     Nui_Box(gx0, gy0, gx1, gy1, 3.0f, ink, white);
     count = NuiSel_Count(0);
     NuiSel_Layout(gx0 + pad * PS_UNIT_X, gy0 + pad, gx1 - pad * PS_UNIT_X, gy1 - pad, count, &cols, &cw, &ch);
+    /* (the rows in the middle of the box, top to bottom) */
+    top = gy0 + pad + ((gy1 - gy0 - 2.0f * pad) - ((f32)((count + cols - 1) / cols) * (ch + gap) - gap)) * 0.5f;
     sNsCols = cols;
     for (i = 0; i < count; i++) {
         s32 id = gCharSel->cells[0][i].id;
         x = gx0 + pad * PS_UNIT_X + (f32)(i % cols) * (cw + gap * PS_UNIT_X);
-        y = gy0 + pad + (f32)(i / cols) * (ch + gap);
+        y = top + (f32)(i / cols) * (ch + gap);
         if (id == MCHR_EMPTY) continue;
         if (id < MCHR_RANDOM || id > MCHR_EMPTY) real++;
         Ps_Rect(x - PS_UNIT_X, y - 1.0f, x + cw + PS_UNIT_X, y + ch + 1.0f, ink, ink);
@@ -212,11 +224,12 @@ void NuiSel_Draw(void) {
         if (idx < 0 || idx >= count) continue;
         if (n == 1 && gCharSel->players != 1 && gCharSel->turn == 0 && side->state != CHARSEL_ST_DONE) continue;
         x = gx0 + pad * PS_UNIT_X + (f32)(idx % cols) * (cw + gap * PS_UNIT_X);
-        y = gy0 + pad + (f32)(idx / cols) * (ch + gap);
+        y = top + (f32)(idx / cols) * (ch + gap);
         if (side->state == CHARSEL_ST_DONE || side->state == CHARSEL_ST_FORM && n != fs) {
-            /* a side that has chosen: a still black frame with a corner tab in its colour */
-            NuiSel_Frame(x, y, x + cw, y + ch, 2.0f, ink);
-            Ps_Rect(n ? x + cw - 5.0f * PS_UNIT_X : x, y, n ? x + cw : x + 5.0f * PS_UNIT_X, y + 5.0f, n ? NUI_RED : ink, n ? NUI_RED : ink);
+            /* a side that has chosen: a still paper frame edged in ink, a tab in its colour above it */
+            NuiSel_Frame(x, y, x + cw, y + ch, 2.5f, NUI_PAPER);
+            NuiSel_Frame(x - 2.5f * PS_UNIT_X, y - 2.5f, x + cw + 2.5f * PS_UNIT_X, y + ch + 2.5f, 1.0f, ink);
+            Ps_Rect(x + cw * 0.2f, y - 7.0f, x + cw * 0.8f, y - 2.5f, n ? NUI_RED : ink, n ? NUI_RED : ink);
         } else if (n == 0) { /* the first player choosing: red, beating */
             NuiSel_Frame(x, y, x + cw, y + ch, e, NUI_RED);
             NuiSel_Frame(x - e * PS_UNIT_X, y - e, x + cw + e * PS_UNIT_X, y + ch + e, 1.0f, ink);
