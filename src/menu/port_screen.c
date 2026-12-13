@@ -249,6 +249,92 @@ void Ps_Sprite(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f
 }
 
 
+/* One texture of a texture file of the game's own (a TexFile: a character's chip, a portrait), its part u, v (0..1 of
+   the texture's power-of-two size) over a box of the page. The pixels go to the block the game's 2D pictures are
+   uploaded to (Sprite_DrawList's), just before the sprite, as the game does it. */
+typedef struct PsTexEntry { /* (include/sys/gfxm_b_b.h TexEntry, TexFile: that header clashes with menu_a.h here) */
+    u32 pixOfs, clutOfs;
+    s32 pixSize, clutSize, tbpStep, cbpStep;
+    u32 pixBlt, clutBlt;
+    s32 tbpOfs, cbpOfs;
+    u8 unk28[8];
+    u64 tex0;
+    void *pix, *clut;
+} PsTexEntry;
+typedef struct PsTexFile {
+    u32 count, entOfs;
+    u8 unk08[8];
+    PsTexEntry *ent;
+} PsTexFile;
+extern void TexFile_UploadOne(void *file, s32 index, s32 tbp, s32 cbp);
+extern void Dma_AddTexFlush(void);
+#define PS_GAME_TBP 0x3000 /* (include/sys/sprite.h SPRITE_TBP, SPRITE_CBP_LIST) */
+#define PS_GAME_CBP 0x3040
+
+/* The texture's width and height in texels (TW, TH of its TEX0), 0 when the file has no such texture. */
+s32 Ps_GameTexW(void *file, s32 idx) {
+    PsTexFile *f = (PsTexFile *)file;
+    if (f == NULL || f->ent == NULL || idx < 0 || (u32)idx >= f->count) return 0;
+    return 1 << (s32)((f->ent[idx].tex0 >> 26) & 0xF);
+}
+s32 Ps_GameTexH(void *file, s32 idx) {
+    PsTexFile *f = (PsTexFile *)file;
+    if (f == NULL || f->ent == NULL || idx < 0 || (u32)idx >= f->count) return 0;
+    return 1 << (s32)((f->ent[idx].tex0 >> 30) & 0xF);
+}
+
+void Ps_GameTex(void *file, s32 idx, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha) {
+    PsTexFile *f = (PsTexFile *)file;
+    PsTexEntry *e;
+    f32 tw, th;
+    u64 *p;
+    x0 = Ps_X(x0); x1 = Ps_X(x1); y0 = Ps_Y(y0); y1 = Ps_Y(y1);
+    if (f == NULL || f->ent == NULL || idx < 0 || (u32)idx >= f->count || alpha <= 0 || x1 <= x0 || y1 <= y0) {
+        return;
+    }
+    e = &f->ent[idx];
+    if (e->pixOfs == 0) {
+        return;
+    }
+    if (alpha > 0x80) alpha = 0x80;
+    tw = (f32)(1 << (s32)((e->tex0 >> 26) & 0xF));
+    th = (f32)(1 << (s32)((e->tex0 >> 30) & 0xF));
+    TexFile_UploadOne(f, idx, PS_GAME_TBP, e->clutOfs != 0 ? PS_GAME_CBP + e->cbpOfs : -1);
+    Dma_AddTexFlush();
+    p = Dma_BeginDirect();
+    p[0] = 4 | (1ULL << 15) | (1ULL << 60);
+    p[1] = 0xE;
+    p += 2;
+    p[0] = 0x44;
+    p[1] = 0x42; /* ALPHA_1 */
+    p += 2;
+    p[0] = 0x60;
+    p[1] = 0x14; /* TEX1_1: bilinear */
+    p += 2;
+    p[0] = 0x30000;
+    p[1] = 0x47; /* TEST_1 */
+    p += 2;
+    p[0] = 5;
+    p[1] = 0x08; /* CLAMP_1 */
+    p += 2;
+    p[0] = 1 | (1ULL << 15) | (1ULL << 58) | (8ULL << 60);
+    p[1] = 0x535306E1; /* RGBAQ, (A+D: nothing), TEX0_1, PRIM, UV, XYZ2, UV, XYZ2 */
+    p += 2;
+    p[0] = (u64)(tint & 0xFFFFFF) | ((u64)alpha << 24);
+    p[1] = 0;
+    p += 2;
+    p[0] = e->tex0 | ((u64)(PS_GAME_CBP + e->cbpOfs) << 37) | (1ULL << 34) | PS_GAME_TBP;
+    p[1] = 0x156;
+    p += 2;
+    p[0] = (u64)(u32)(s32)(u0 * tw * 16.0f) | ((u64)(u32)(s32)(v0 * th * 16.0f) << 16);
+    p[1] = (u64)((s32)(x0 * 16.0f) + 0x7000) | ((u64)((s32)(y0 * 16.0f) + 0x7200) << 16);
+    p += 2;
+    p[0] = (u64)(u32)(s32)(u1 * tw * 16.0f) | ((u64)(u32)(s32)(v1 * th * 16.0f) << 16);
+    p[1] = (u64)((s32)(x1 * 16.0f) + 0x7000) | ((u64)((s32)(y1 * 16.0f) + 0x7200) << 16);
+    p += 2;
+    Dma_EndDirect(p);
+}
+
 f32 Ps_PicW(s32 id) {
     return (f32)sTboSize[id][0];
 }

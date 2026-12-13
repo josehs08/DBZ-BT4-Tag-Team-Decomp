@@ -10,6 +10,9 @@
 #include "menu/port_screen.h" /* Ps_SpriteScreen: the characters' renders (CharSel_DrawRenders) */
 #include "menu/port_native.h" /* Nui_Enabled: the port's new menus are on */
 #include "menu/tbo_art.h"
+extern s32 NuiSel_Active(void); /* menu/port_charsel.c: the new menus' character select */
+extern void NuiSel_Draw(void);
+extern s32 NuiSel_Move(s32 n, s32 pad);
 #include <stdio.h>
 #include <stdlib.h>
 /* include/battle/view_a.h holds these, but pulling it in clashes with menu_d.h (MsgWin_Init); the values are
@@ -1298,13 +1301,17 @@ void CharSel_Draw(void) {
     extern void Flash_PortPortraits(const void *,const void *);
     Flash_PortPortraits(gCharSel->tex[23],gCharSel->tex[22]);
 #endif
-    for (i = 0; i < CHARSEL_FLASH_NUM; i++) {
-        Port_MenuMovie(i); /* widescreen menus: which of the screen's movies (port/src/gs_marker.c) */
-        Flash_Draw(&gCharSel->flash[i]);
+    if (NuiSel_Active()) {
+        NuiSel_Draw(); /* the new menus: the grid and the portraits in their style (menu/port_charsel.c) */
+    } else {
+        for (i = 0; i < CHARSEL_FLASH_NUM; i++) {
+            Port_MenuMovie(i); /* widescreen menus: which of the screen's movies (port/src/gs_marker.c) */
+            Flash_Draw(&gCharSel->flash[i]);
+        }
+        Port_MenuMovie(0);
     }
-    Port_MenuMovie(0);
     Flash_PortPortraits(NULL,NULL);
-    CharSel_DrawRenders(); /* (over the movies, under the item panels) */
+    if (!NuiSel_Active()) CharSel_DrawRenders(); /* (over the movies, under the item panels) */
 #else
     for (i = 0; i < CHARSEL_FLASH_NUM; i++) {
         Flash_Draw(&gCharSel->flash[i]);
@@ -1602,6 +1609,11 @@ void CharSel_Input(s32 *running) {
         if (gCharSel->side[CS_N ^ 1]->flags & CHARSEL_SIDE_ITEMS) {
             continue;
         }
+#ifdef PORT
+        if (NuiSel_Move(CS_N, i)) { /* the new menus' wider grid (menu/port_charsel.c) */
+            continue;
+        }
+#endif
         switch (CS_SIDE->state) {
         case CHARSEL_ST_GRID:
             if (gPad[i].gameRepeat & 1) {

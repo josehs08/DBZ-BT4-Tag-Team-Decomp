@@ -45,6 +45,11 @@ f32 Ps_Y(f32 y);
 u32 Ps_Uv(f32 t);
 void Ps_SpriteScreen(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha);
 void Ps_Sprite(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha);
+/* A texture of one of the game's own texture files (a TexFile, as Res_RelocateOffsets leaves it) over a box of the
+   page; u, v are 0..1 of its power-of-two size (Ps_GameTexW / H in texels). */
+void Ps_GameTex(void *file, s32 idx, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha);
+s32 Ps_GameTexW(void *file, s32 idx);
+s32 Ps_GameTexH(void *file, s32 idx);
 f32 Ps_PicW(s32 id);
 f32 Ps_PicH(s32 id);
 void Ps_Stand(s32 id, f32 cx, f32 feet, f32 height, s32 alpha);
