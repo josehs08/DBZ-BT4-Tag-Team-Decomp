@@ -37,6 +37,16 @@ extern "C" int Bt4Signal_Read(int,char *out,size_t capacity){
     strcpy(out,events.front().c_str());events.pop_front();return 1;
 }
 extern "C" void PortVoice_P2PSession(int,const char*,const PortVoiceRoomMember*,int){}
+extern "C" void Bt4MatchChat_Check(const char *){}
+extern "C" void Bt4MatchChat_Log(const char *,const char *,const char *,const char *){}
+extern "C" void Bt4MatchChat_Report(const char *,const char *,const char *,const char *,const char *,const char *){}
+extern "C" unsigned Bt4Signal_AccountGeneration(void){return 0;}
+extern "C" int Bt4Signal_Ban(char *reason,size_t capacity){if(capacity)reason[0]=0;return 0;}
+extern "C" int Port_LobbyView(PortLobbyView *){return 0;}
+extern "C" void Port_NetHudLatency(int *){}
+extern "C" const char *Port_NetNameGet(void){return "Tester";}
+extern "C" int Port_ProfileRosterPortrait(int,unsigned char *){return 0;}
+extern "C" int TagPeer_Descriptor(char *json,unsigned capacity){if(capacity)json[0]=0;return 0;}
 static void begin(int role){
     commands.clear();events.clear();
     assert(Bt4Discovery_Begin(d.generation+1,role,1234,123,"Tester","ABCDEF","[\"127.0.0.1:12\"]","S"));
@@ -111,6 +121,14 @@ int main(){
 #include <stdint.h>
 #include <cstring>
 typedef uint64_t Uint64;
+typedef int64_t Sint64;
+typedef struct SDL_IOStream SDL_IOStream;
+#define SDL_IO_SEEK_SET 0
+inline SDL_IOStream *SDL_IOFromFile(const char*,const char*) { return nullptr; }
+inline Sint64 SDL_GetIOSize(SDL_IOStream*) { return -1; }
+inline size_t SDL_ReadIO(SDL_IOStream*,void*,size_t) { return 0; }
+inline Sint64 SDL_SeekIO(SDL_IOStream*,Sint64,int) { return -1; }
+inline bool SDL_CloseIO(SDL_IOStream*) { return true; }
 typedef struct SDL_Event {int type;} SDL_Event;
 typedef struct SDL_Thread SDL_Thread;
 #define SDLCALL
