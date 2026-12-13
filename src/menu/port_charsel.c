@@ -158,13 +158,23 @@ static void NuiSel_Layout(f32 gx0, f32 gy0, f32 gx1, f32 gy1, s32 count, s32 *co
     }
 }
 
-/* How many of the grid's cells to show: up to the last that is not empty. */
-static s32 NuiSel_Count(s32 n) {
-    s32 total = gCharSel->rows[n] * MCHR_COLS, i;
+/* The cells shown, in order: all but the empty and the locked ones (those nobody can open), as indexes of the
+   game's grid; returns how many. */
+static s32 NuiSel_List(s32 n, s16 *out) {
+    s32 total = gCharSel->rows[n] * MCHR_COLS, i, k = 0;
     if (total > MCHR_CELL_MAX) total = MCHR_CELL_MAX;
-    for (i = total; i > 0 && gCharSel->cells[n][i - 1].id == MCHR_EMPTY; i--) {
+    for (i = 0; i < total; i++) {
+        s32 id = gCharSel->cells[n][i].id;
+        if (id != MCHR_EMPTY && id != MCHR_LOCKED) out[k++] = (s16)i;
     }
-    return i;
+    return k;
+}
+
+/* Where cell `idx` is in the list, -1 when it is not shown. */
+static s32 NuiSel_Pos(const s16 *list, s32 count, s32 idx) {
+    s32 k;
+    for (k = 0; k < count; k++) if (list[k] == idx) return k;
+    return -1;
 }
 
 void NuiSel_Draw(void) {
@@ -172,6 +182,7 @@ void NuiSel_Draw(void) {
     static const char *const forms[3] = {"FORMS", "FORMAS", "FORMAS"};
     static const char *const words[3][3] = {{"CHOOSE", "BACK", "fighters"}, {"ELEGIR", "VOLVER", "luchadores"}, {"ESCOLHER", "VOLTAR", "lutadores"}};
     s32 lang = Nui_Lang(), count, cols, i, n, fs, real = 0;
+    s16 list[MCHR_CELL_MAX];
     f32 L, R, pw, gx0, gx1, gy0 = 46.0f, gy1 = 352.0f, cw, ch, gap = 2.0f, pad = 7.0f, x, y, t, top;
     u32 ink = NUI_INK, white = Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80);
     char line[96];
@@ -196,22 +207,21 @@ void NuiSel_Draw(void) {
     Nui_Shout(title[lang], L + 14.0f, 34.0f, 17.0f, 300.0f, 0, ink, 0x80);
 
     /* the panels and the grid between them */
-    pw = 122.0f - L * 0.5f;
+    pw = 104.0f - L * 0.35f; /* (narrower than at first: the faces bigger) */
     NuiSel_Panel(0, L + 14.0f, gy0, L + 14.0f + pw, gy1);
     NuiSel_Panel(1, R - 14.0f - pw, gy0, R - 14.0f, gy1);
     gx0 = L + 14.0f + pw + 8.0f;
     gx1 = R - 14.0f - pw - 8.0f;
     Nui_Box(gx0, gy0, gx1, gy1, 3.0f, ink, white);
-    count = NuiSel_Count(0);
+    count = NuiSel_List(0, list);
     NuiSel_Layout(gx0 + pad * PS_UNIT_X, gy0 + pad, gx1 - pad * PS_UNIT_X, gy1 - pad, count, &cols, &cw, &ch);
     /* (the rows in the middle of the box, top to bottom) */
     top = gy0 + pad + ((gy1 - gy0 - 2.0f * pad) - ((f32)((count + cols - 1) / cols) * (ch + gap) - gap)) * 0.5f;
     sNsCols = cols;
     for (i = 0; i < count; i++) {
-        s32 id = gCharSel->cells[0][i].id;
+        s32 id = gCharSel->cells[0][list[i]].id;
         x = gx0 + pad * PS_UNIT_X + (f32)(i % cols) * (cw + gap * PS_UNIT_X);
         y = top + (f32)(i / cols) * (ch + gap);
-        if (id == MCHR_EMPTY) continue;
         if (id < MCHR_RANDOM || id > MCHR_EMPTY) real++;
         Ps_Rect(x - PS_UNIT_X, y - 1.0f, x + cw + PS_UNIT_X, y + ch + 1.0f, ink, ink);
         NuiSel_Chip(id, x, y, x + cw, y + ch, id == MCHR_LOCKED ? 0x505050 : PS_PLAIN, 0x80);
@@ -219,9 +229,9 @@ void NuiSel_Draw(void) {
     /* the cursors: the first side's red, the other's black with a red edge (where both are, the second inside) */
     for (n = CHARSEL_SIDES - 1; n >= 0; n--) {
         CharSelSide *side = gCharSel->side[n];
-        s32 idx = side->col + side->row * MCHR_COLS;
+        s32 idx = NuiSel_Pos(list, count, side->col + side->row * MCHR_COLS);
         f32 e = 2.0f + t;
-        if (idx < 0 || idx >= count) continue;
+        if (idx < 0) continue;
         if (n == 1 && gCharSel->players != 1 && gCharSel->turn == 0 && side->state != CHARSEL_ST_DONE) continue;
         x = gx0 + pad * PS_UNIT_X + (f32)(idx % cols) * (cw + gap * PS_UNIT_X);
         y = top + (f32)(idx / cols) * (ch + gap);
@@ -306,18 +316,20 @@ s32 NuiSel_Move(s32 n, s32 pad) {
     CharSelSide *side = gCharSel->side[n];
     MChrCell *cells = gCharSel->cells[n];
     s32 rep = gPad[pad].gameRepeat, count, idx, to, k, cols = sNsCols, step;
+    s16 list[MCHR_CELL_MAX];
     if (!NuiSel_Active() || side->state != CHARSEL_ST_GRID || !(rep & 0xF)) {
         return 0;
     }
-    count = NuiSel_Count(n);
-    idx = side->col + side->row * MCHR_COLS;
+    count = NuiSel_List(n, list);
+    idx = NuiSel_Pos(list, count, side->col + side->row * MCHR_COLS);
     if (count <= 1 || cols <= 0) return 0;
-    to = idx;
+    if (idx < 0) idx = 0;
+    to = idx; /* (positions in the list from here on) */
     if (rep & 3) { /* left / right: the next one that can be chosen, round the grid */
         step = (rep & 1) ? -1 : 1;
         for (k = 0; k < count; k++) {
             to = (to + step + count) % count;
-            if (ChrGrid_IsSelectable(cells, to)) break;
+            if (ChrGrid_IsSelectable(cells, list[to])) break;
         }
     } else { /* up / down: a row of the wider grid, in the same column (round), else the nearest to its left */
         s32 rows = (count + cols - 1) / cols, col = idx % cols, row = idx / cols;
@@ -327,13 +339,14 @@ s32 NuiSel_Move(s32 n, s32 pad) {
             row = (row + step + rows) % rows;
             for (c = col; c >= 0; c--) {
                 s32 j = row * cols + c;
-                if (j < count && ChrGrid_IsSelectable(cells, j)) { to = j; break; }
+                if (j < count && ChrGrid_IsSelectable(cells, list[j])) { to = j; break; }
             }
             if (c >= 0) break;
         }
     }
     gPad[pad].gameRepeat &= ~0xF; /* (the game's own moves are not made too) */
-    if (to == idx || !ChrGrid_IsSelectable(cells, to)) return 1;
+    if (to == idx || !ChrGrid_IsSelectable(cells, list[to])) return 1;
+    to = list[to];
     side->col = to % MCHR_COLS;
     if (side->row != to / MCHR_COLS) {
         side->row = to / MCHR_COLS;
