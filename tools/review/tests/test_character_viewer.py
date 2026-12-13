@@ -33,7 +33,15 @@ typedef int s32;typedef unsigned char u8;typedef unsigned u32;typedef float f32;
 #define CHRVIEW_SLOT_COUNT 2
 #define PORT_V(a,b) (gPortVariant?(b):(a))
 #define BTL_OBJ_FLAGS(obj) (*(u32 *)((obj)+0xa40))
-typedef struct {int node,obj,file;} ChrViewSlot;
+typedef struct {void *buf;int size,id;} ChrViewFile;
+typedef struct {int node,obj;ChrViewFile file[1];} ChrViewSlot;
+#define HEAP_ANY 2
+static s32 sViewerBufferSize[CHRVIEW_SLOT_COUNT];
+static s32 File_GetSize(int id){return 0;} /* (the stock buffer is large enough: no reallocation) */
+static void *Heap_Alloc(int size,int align,int a,int heap){assert(0);return 0;}
+static s32 Port_ModPreviewIsWarrior(void){return 0;}
+static s32 PortWarrior_IsBound(const void *obj){return 0;} /* (stock fighters: the pose file is installed) */
+#include <stdlib.h>
 typedef struct {int state,count,chara,costume,damaged;ChrViewSlot *slot;u8 *obj;} ChrViewJob;
 typedef struct {char pad[0x30];float targetY,dist,minDist;} ChrViewInfo;
 typedef struct {int delay,anim,zoom,stageOn,visible,loading,free;ChrViewSlot *cur;ChrViewSlot slot[2];} ChrView;
