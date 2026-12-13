@@ -59,8 +59,10 @@ int main(void){
 #include <assert.h>
 #include <string.h>
 typedef int s32;
+typedef unsigned char u8;
 typedef struct {void *tex;} MTexRes;
-typedef struct {int chara;} Member;
+typedef struct {int chara,color;} Member;
+static u8 *PortZw_ChipTex(int index){(void)index;return 0;}
 typedef struct {int memberCount,cost;Member member[5];} Side;
 static struct {int battleType;Side *side[2];void *teamTex[2][8];int *chipPack;} screen;
 static __typeof__(screen) *gTeamSel=&screen;

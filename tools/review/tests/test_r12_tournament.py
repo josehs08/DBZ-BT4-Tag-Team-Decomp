@@ -27,7 +27,7 @@ typedef int s32;
 #define SDL_snprintf snprintf
 static void SDL_strlcpy(char *d,const char *s,int n){snprintf(d,n,"%s",s);}
 '''+tour+r'''
-static struct {int phase,mode,entrants,slot[LOBBY_SLOTS],dirty;Tour t;struct {unsigned id;char name[NAMEB];} m[LOBBY_SLOTS];} sL;
+static struct {int phase,mode,entrants,slot[LOBBY_SLOTS],dirty;Tour t;struct {unsigned id;char name[NAMEB];int on,supportsBronze;} m[LOBBY_SLOTS];} sL;
 static unsigned seed=123456;
 static unsigned os_random32(void){return ++seed;}
 static void note_set(const char *s){}
@@ -38,6 +38,7 @@ static void tok_draw(int n){}
         for name in ('t_matches','t_round','t_part','t_next','t_resolve','t_new'):
             code+=function('port/src/gs/net_lobby.c',name)+'\n'
         code+=r'''
+/* Members without bronze-match support keep the classic single-elimination bracket. */
 static PortLobbyView sTbLv;
 static int pageIndex;
 static int Tb_BrPageIndex(void){return pageIndex;}
@@ -46,7 +47,7 @@ static int Tb_BrRoundsFor(const PortLobbyView *v){int r=0;for(int n=v->tourSize;
 int main(void){
     for(int n=2;n<=TOUR;++n)for(int choice=0;choice<2;++choice){
         memset(&sL,0,sizeof(sL));sL.mode=1;sL.entrants=n;
-        for(int i=0;i<LOBBY_SLOTS;++i){sL.slot[i]=i<n?i:-1;sL.m[i].id=i+1;snprintf(sL.m[i].name,NAMEB,"Player%d",i);}
+        for(int i=0;i<LOBBY_SLOTS;++i){sL.slot[i]=i<n?i:-1;sL.m[i].id=i+1;sL.m[i].on=i<n;sL.m[i].supportsBronze=0;snprintf(sL.m[i].name,NAMEB,"Player%d",i);}
         t_new();int played=0,byes=0,seen[TOUR]={0};
         for(int i=0;i<sL.t.size;++i)if(sL.t.leaf[i]>=0)++seen[sL.t.leaf[i]];else ++byes;
         for(int i=0;i<n;++i)assert(seen[i]==1);
