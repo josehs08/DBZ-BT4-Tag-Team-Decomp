@@ -1167,7 +1167,7 @@ f32 BtlAtk_GetPushOnHit(BtlTechChr *chr) {
     f32 push = BtlAtk_GetRecord(chr, NULL)->pushHit * 10.0f * BTL_KMH(1.0f);
 
 #ifdef BT4_TAG_TEAM_EXPANDED
-    if (Bt4Balance_IsBroly(BtlChar_GetObj(chr)->chara)) {
+    if (Bt4Balance_IsR4Broly(BtlChar_GetObj(chr)->chara)) {
         push *= 1.2f;
     }
 #endif
@@ -1376,7 +1376,7 @@ u32 BtlParam_GetFlags(BtlTechChr *chr) {
 
 #ifdef BT4_TAG_TEAM_EXPANDED
     /* The giant class still controls model and throw compatibility. */
-    if (obj->param->unk2 == 4 || Bt4Balance_IsBroly(obj->chara) || Bt4Balance_Rule(obj->chara)->noArmor) {
+    if (obj->param->unk2 == 4 || Bt4Balance_IsR4Broly(obj->chara) || Bt4Balance_Rule(obj->chara)->noArmor) {
         flags &= ~4u;
     }
 #endif

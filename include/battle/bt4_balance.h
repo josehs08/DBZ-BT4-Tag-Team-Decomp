@@ -46,4 +46,16 @@ static inline s32 Bt4Balance_IsBroly(s32 fighter) {
            (fighter >= 188 && fighter <= 190) || fighter == 209;
 }
 
+/* This fork: Legendary Super Saiyan Broly (Z) keeps his BT3 behaviour: armour, push,
+   charge rates, movement and balance rules are the original ones. */
+#define BT4_BROLY_LSSJ_Z 133
+static inline s32 Bt4Balance_IsClassicBroly(s32 fighter) {
+    return fighter == BT4_BROLY_LSSJ_Z;
+}
+
+/* The Brolys that receive R4's Broly adjustments. */
+static inline s32 Bt4Balance_IsR4Broly(s32 fighter) {
+    return Bt4Balance_IsBroly(fighter) && !Bt4Balance_IsClassicBroly(fighter);
+}
+
 #endif

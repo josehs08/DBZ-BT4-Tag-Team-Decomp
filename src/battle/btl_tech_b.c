@@ -115,7 +115,9 @@ s32 BtlParam_GetUnk72(BtlTechBChr *chr) {
 f32 BtlParam_GetChargeRateA(BtlTechBChr *chr) {
     BtlTechBObj *obj = BtlChar_GetObj(chr);
     f32 v = obj->param->chargeRateA;
-    if (Bt4Balance_UsesOnlineRules()) {
+    if (Bt4Balance_IsClassicBroly(obj->chara)) {
+        /* BT3 charge rate. */
+    } else if (Bt4Balance_UsesOnlineRules()) {
         if (obj->chara == 133 || obj->chara == 190 || obj->chara == 200 || obj->chara == 209) v = 1.25f;
     } else if (obj->chara >= 131 && obj->chara <= 133) {
         v = 0.9f;
@@ -130,7 +132,7 @@ f32 BtlParam_GetChargeRateA(BtlTechBChr *chr) {
 /* Parameter +0x78: attack charge rate at a full gauge. */
 f32 BtlParam_GetChargeRateB(BtlTechBChr *chr) {
     BtlTechBObj *obj = BtlChar_GetObj(chr);
-    if (obj->chara == 133 || obj->chara == 190 || obj->chara == 209 ||
+    if (obj->chara == 190 || obj->chara == 209 ||
         (Bt4Balance_UsesOnlineRules() ? obj->chara == 200 : (obj->chara == 131 || obj->chara == 132))) {
         return 4.31f;
     }

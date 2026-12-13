@@ -100,7 +100,7 @@ static inline const Bt4BalanceRule *Bt4Balance_Rule(s32 id) {
         [130] = {.speed=1, .blast={1, 0}},
         [131] = {.speed=1},
         [132] = {.speed=1},
-        [133] = {.speed=2},
+        /* [133] Legendary Super Saiyan Broly: BT3 rules (this fork). */
         [134] = {.blast={1, 0}, .damage={0, 8000}},
         [136] = {.damage={6225, 0}},
         [137] = {.blast={1, 0}},
@@ -294,7 +294,7 @@ static inline const Bt4BalanceRule *Bt4Balance_Rule(s32 id) {
         [130] = {.speed=1, .blast={1, 0}, .passive=5, .blastSeconds=23, .classFlags=BT4_BALANCE_ANDROID},
         [131] = {.speed=1, .passive=3, .blastSeconds=19},
         [132] = {.speed=1, .passive=3, .blastSeconds=19},
-        [133] = {.speed=2, .passive=4, .blastSeconds=23, .classFlags=BT4_BALANCE_TANK, .risingShotLimit=3, .guardShots=3, .blastDamagePercent=10},
+        [133] = {.passive=3, .blastSeconds=19}, /* this fork: BT3 Legendary Broly, common online baseline only */
         [134] = {.blast={1, 0}, .damage={0, 8000}, .passive=3, .blastSeconds=23, .damagePercent={0, -15, 0}},
         [135] = {.passive=3, .blastSeconds=23},
         [136] = {.damage={6225, 0}, .passive=3, .blastSeconds=23, .classFlags=BT4_BALANCE_TANK},
