@@ -58,8 +58,14 @@ class AuthorityTests(unittest.TestCase):
             authority.verify_release(config, public, corrupt)
 
     def test_disabled_configuration_performs_no_network_or_writes(self):
-        with tempfile.TemporaryDirectory() as temp:
-            args = ['online_authority.py', '--config', str(ROOT / 'supabase/online-routing.json'),
+        # The repository's own configuration may have routing switched on (this fork's does), so the test turns it
+        # off in a copy: what it checks is that a disabled configuration touches nothing.
+        config = json.loads((ROOT / 'supabase/online-routing.json').read_text(encoding='utf-8'))
+        config['enabled'] = False
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as config_dir:
+            path = Path(config_dir) / 'online-routing.json'
+            path.write_text(json.dumps(config), encoding='utf-8')
+            args = ['online_authority.py', '--config', str(path),
                     '--state-dir', temp, '--prepare']
             with patch.object(sys, 'argv', args), patch.object(authority, 'request') as request, \
                  patch.object(authority, 'write_config') as write:

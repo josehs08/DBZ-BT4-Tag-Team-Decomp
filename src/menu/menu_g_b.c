@@ -73,6 +73,7 @@ static s32 DuelMenu_NativeRun(void) {
     s32 lang = Nui_Lang(), level = 0, frames = 0, changed = 0, leaving = 0, result = 1, i;
     s32 sel[3];
     f32 selY;
+    char path[96];
 
     sel[0] = DUEL_PROG->versus >= 0 && DUEL_PROG->versus < 4 ? DUEL_PROG->versus : 0;
     sel[1] = DUEL_PROG->battleType >= 0 && DUEL_PROG->battleType < 3 ? DUEL_PROG->battleType : 0;
@@ -138,7 +139,13 @@ static s32 DuelMenu_NativeRun(void) {
         labels = level == 0 ? sDnTop[lang] : level == 1 ? sDnType[lang] : sDnDp;
         line = level == 0 ? (cur == 1 && noPad2 ? sDnTopLine[lang][4] : sDnTopLine[lang][cur])
              : level == 1 ? sDnTypeLine[lang][cur] : sDnDpLine[lang][cur];
-        crumb = level == 0 ? NULL : level == 1 ? sDnTop[lang][sel[0]] : sDnType[lang][2];
+        crumb = level == 0 ? NULL : sDnTop[lang][sel[0]];
+        if (level == 2) { /* (the whole way: who fights / DP battle) */
+            Ps_Copy(path, sDnTop[lang][sel[0]], sizeof(path));
+            Ps_Cat(path, " / ", sizeof(path));
+            Ps_Cat(path, sDnType[lang][2], sizeof(path));
+            crumb = path;
+        }
 
         Port_MenuPage(52); /* (as the online screens: widescreen menus) */
         Ps_PageSet();
