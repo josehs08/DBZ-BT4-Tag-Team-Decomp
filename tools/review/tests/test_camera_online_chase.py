@@ -21,6 +21,7 @@ typedef struct {int index;Vec4 pos,rot;} BtlCamView;
 static struct {int valid,side,obj,zoom;u32 blank;Vec4 pos,rot;} sPortCameraPose[2];
 static int gPortResim;static u32 gPortLiveBlanks;
 static int sPortZoomView[2],calls,collisions,natural;
+static int Mods_SplitScreen(void){return 0;}static int Port_PresentationSplitDrawing(int n){return 0;}
 static struct {int flags;} battle;
 #define BATTLE_FLAG_PAUSE 1
 static void *Battle_GetWork(void);
@@ -31,6 +32,7 @@ static void Port_ModsCamera(s32 side,s32 id,s32 pos,s32 rot,s32 paused){++calls;
 static s32 Port_ModsCamZoom(s32 side){return 800;}
 static s32 Port_ModsCamCollide(s32 side){return 1;}
 static void BtlCam_PortCollide(BtlCamView *v,s32 id){++collisions;v->pos.x+=1;}
+static void BtlCam_SmoothOnline(BtlCamView *v,s32 id){} /* (rollback smoothing: tested with the online camera) */
 static int selected,split=1,applied=-1;
 static void BtlCam_SelectView(s32 side){selected=side;}
 static void BtlCam_UpdateView(s32 side){assert(side==selected);split=1;applied=1;}

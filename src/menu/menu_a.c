@@ -13,6 +13,38 @@ extern void Port_NetLeave(void);
 #ifdef PORT
 extern void Port_MenuPage(int screen); /* port/src/gs_marker.c: widescreen menus */
 extern void Port_MenuFill(int on);
+extern void McFlow_StartAutoSave(void), Save_UnlockFromMenu(SaveData *);
+void MainMenu_StartBallLoops(void);
+static s32 sUnlockStep, sUnlockSaving;
+
+static s32 MainMenu_UnlockInput(void) {
+    static const u32 sequence[]={PAD_DOWN|PAD_RIGHT,PAD_TRIANGLE,PAD_DOWN|PAD_LEFT,PAD_TRIANGLE,PAD_UP};
+    const s32 count=sizeof(sequence)/sizeof(sequence[0]);
+    const u32 shoulders=PAD_L1|PAD_R1;
+    const u32 buttons=0xffffu&~shoulders;
+    if ((gPad[0].held&shoulders)!=shoulders) {
+        sUnlockStep=0;
+        return 0;
+    }
+    const u32 down=gPad[0].held&buttons;
+    const u32 pressed=gPad[0].pressed&buttons;
+    if (!pressed || sUnlockStep>=count) return 1;
+    if (down==sequence[sUnlockStep]) {
+        if (++sUnlockStep==count) {
+            const s32 haveBalls=(gSaveData->unlockFlags&0x7f)==0x7f;
+            Save_UnlockFromMenu(gSaveData);
+            if (getenv("BT4_RENDER_TEST")) fprintf(stderr,"bt4: main menu unlock code accepted\n");
+            if (!haveBalls) MainMenu_StartBallLoops();
+            Snd_PlaySe(1,1);
+            McFlow_Init(1);
+            McFlow_StartAutoSave();
+            sUnlockSaving=1;
+        }
+    } else if (down&~sequence[sUnlockStep]) {
+        sUnlockStep=down==sequence[0]?1:0;
+    }
+    return 1;
+}
 #endif
 
 /* The screen's work (overlay .data, 0x3B0E80). */
@@ -41,7 +73,10 @@ MainMenu *gMainMenu = NULL;
 #include "port_tbo_label.h"
 #include "port_bt4_label.h"
 #include "port_bt4_label_eng.h"
+#include "menu/port_screen.h"
+#include "menu/tbo_art.h"
 #include "../../port/src/gs/game_profile.h"
+#include "../../port/src/gs/online_language.h"
 
 #include "menu/port_screen.h"
 #include "menu/tbo_art.h"
@@ -74,8 +109,82 @@ static void PortMainMenu_OnlineLabel(void *arg,OnlineLabelProp *p){
     Ps_Sprite(arg?TBO_MAIN_ONLINE_ON:TBO_MAIN_ONLINE_OFF,Ps_Left()+x,y,Ps_Left()+x+512*sx*.9f,y+32*sy,0,0,1,1,PortMainMenu_LabelTint(p),alpha);
 }
 
+static void PortMainMenu_ZwLabel(void *arg, OnlineLabelProp *p) {
+    if ((u32)arg == 1) return; /* The emblemed label draws its own icon. */
+    s32 alpha = (s32)(p->mul[3] * 128) + p->add[3];
+    f32 sx=p->m[0], sy=p->m[4], x=p->m[2], y=p->m[5];
+    if (p->flags & 16) { sx *= p->scaleX; sy *= p->scaleY; }
+    if (p->flags & 2) { x += p->x; y += p->y; }
+    if (p->flags & 8) alpha = (s32)(alpha * p->alpha);
+    Ps_PageSet();
+    Ps_SetShift(0);
+    Ps_Sprite(ZW_EMBLEM, Ps_Left()+x-35*sx, y-3*sy, Ps_Left()+x-3.8f*sx, y+31*sy,
+              0, 0, 1, 1, PortMainMenu_LabelTint(p), alpha);
+    Ps_Sprite(arg ? TBO_MAIN_ZW_ON : TBO_MAIN_ZW_OFF, Ps_Left()+x, y, Ps_Left()+x+512*sx, y+32*sy,
+              0, 0, 1, 1, PortMainMenu_LabelTint(p), alpha);
+}
+
+#define MAINMENU_ZW 12
+s32 gPortDuelRole;
 #define MAINMENU_TBO 11
-#define MM_ICON(item) ((item) == MAINMENU_TBO ? 4 : (item)) /* whose icon an item shows */
+#define MAINMENU_TAG 4
+#define MM_ICON(item) ((item) == MAINMENU_ZW ? 3 : (item) == MAINMENU_TBO ? 4 : (item) == MAINMENU_TAG ? 3 : (item))
+
+extern void Flash_ClipSetCustomDraw(MFlash *,MFlashRef *,void *,void *);
+typedef struct TagSpriteProp {
+    u32 flags;f32 x,y,alpha,scaleX,scaleY,color;MFlashUv uv;
+    f32 m[9],mul[4];s16 add[4];
+} TagSpriteProp;
+static void PortMainMenu_TagSprite(void *arg,TagSpriteProp *p) {
+    s32 icon=(s32)(u32)arg,alpha=(s32)(p->mul[3]*128)+p->add[3];
+    f32 sx=p->m[0],sy=p->m[4],x=p->m[2],y=p->m[5];
+    if(p->flags&16){sx*=p->scaleX;sy*=p->scaleY;}
+    if(p->flags&2){x+=p->x;y+=p->y;}
+    if(p->flags&8)alpha=(s32)(alpha*p->alpha);
+    Ps_PageSet();Ps_SetShift(0);
+    if(icon==1)return; /* the emblem shares the label's baseline and fade */
+    Ps_Sprite(TBO_MAIN_TAG_EMBLEM,Ps_Left()+x-35*sx,y-3*sy,Ps_Left()+x-3.8f*sx,y+31*sy,0,0,1,1,PortMainMenu_LabelTint((const OnlineLabelProp *)p),alpha);
+    /* Keep the icon's rim outside the text crop; use the selected artwork
+       on the movie's highlighted pass rather than always drawing white. */
+    Ps_Sprite(icon==2?TBO_MAIN_TAG_ON:TBO_MAIN_TAG_OFF,Ps_Left()+x,y,Ps_Left()+x+512*sx,y+32*sy,0,0,1,1,PortMainMenu_LabelTint((const OnlineLabelProp *)p),alpha);
+}
+
+/* Native Duel lettering, retaining the movie's own transform and fade. */
+void PortTagMenu_DrawLabel(void *arg,TagSpriteProp *p) {
+    s32 row=(s32)(u32)arg&3,alpha=(s32)(p->mul[3]*128)+p->add[3];
+    u32 tint=((u32)arg&4)?Ps_Rgba(0x80,0x72,0x41,0):PS_PLAIN;
+    s32 art=Port_GameProfilePortuguese()?TBO_TAG_BUTTONS_PT:Port_GameProfileEnglish()?TBO_TAG_BUTTONS_EN:TBO_TAG_BUTTONS_ES;
+    f32 sx=p->m[0],sy=p->m[4],x=p->m[2],y=p->m[5];
+    if(p->flags&16){sx*=p->scaleX;sy*=p->scaleY;}
+    if(p->flags&2){x+=p->x;y+=p->y;}
+    if(p->flags&8)alpha=(s32)(alpha*p->alpha);
+    Ps_PageSet();Ps_SetShift(0);
+    {f32 fit=art==TBO_TAG_BUTTONS_ES?.85f:art==TBO_TAG_BUTTONS_PT?.92f:1.0f;
+     y+=(26-16*fit)*sy;sx*=fit;sy*=fit;}
+    Ps_Sprite(art,Ps_Left()+x,y,Ps_Left()+x+512*sx,y+32*sy,0,row*.25f,1,(row+1)*.25f,tint,alpha);
+}
+
+static void PortMainMenu_TagDescription(void) {
+    extern void MsgWin_PortDrawString(u16 *text);
+    extern int Port_TrLine(const char *,char *,int);
+    static u16 line[256];char translated[512];
+    const unsigned char *p;
+    const char *text="Build two teams for simultaneous battles with players and CPU fighters.";
+    s32 n=1;
+    if(Port_TrLine(text,translated,sizeof(translated)))text=translated;
+    else text=PortOnline_Text(text);
+    line[0]=0xFEFF;p=(const unsigned char *)text;
+    while(*p&&n<254) {
+        unsigned c=*p++;
+        if((c&0xE0)==0xC0&&*p){c=((c&31)<<6)|(*p++&63);}
+        else if((c&0xF0)==0xE0&&p[0]&&p[1]){c=((c&15)<<12)|((p[0]&63)<<6)|(p[1]&63);p+=2;}
+        line[n++]=(u16)c;
+    }
+    line[n]=0;
+    {s32 at=1,last=1,start=1;for(;at<n;++at){if(line[at]==' ')last=at;
+        if(at-start>=31&&last>start){line[last]='\n';start=last+1;}}}
+    MsgWin_PortDrawString(line);
+}
 
 /* A label sheet's pixels are stored the way the GS keeps 8-bit textures (in blocks): where pixel (x, y) is. */
 static s32 PortMainMenu_PixelAt(s32 x, s32 y) {
@@ -136,10 +245,11 @@ static s32 PortMainMenu_WriteDisc(u8 *tex, s32 row, s32 lit) {
     }
     return 1;
 }
-#define MAINMENU_VOICED(item) ((item) < MAINMENU_TBO)
+#define MAINMENU_VOICED(item) ((item) < MAINMENU_TBO && (item) != MAINMENU_TAG)
 #else
 #define MM_ICON(item) (item)
 #define MAINMENU_VOICED(item) 1
+#define Flash_ClipSetCustomDraw(a,b,c,d) ((void)0)
 #endif
 
 
@@ -298,9 +408,6 @@ void MainMenu_Init(s32 section) {
            the guides' voiced lines on the disc, and no mode behind it (the Wii version's online mode). The port
            lists it: it is the way into online play. BT3_MENU_ITEM4=0 hides it again (the pad recordings made
            before it was listed count on the old menu). */
-        if (i == 4) {
-            continue;
-        }
         if (i == MAINMENU_TBO) { /* (listed after Dragon Net Battle, below: not again at the end) */
             continue;
         }
@@ -314,7 +421,7 @@ void MainMenu_Init(s32 section) {
         }
         gMainMenu->items[gMainMenu->itemCount++] = i;
 #ifdef PORT
-        if (i == 3) {
+        if (i == MAINMENU_TAG) {
             gMainMenu->items[gMainMenu->itemCount++] = MAINMENU_TBO;
         }
 #endif
@@ -326,8 +433,10 @@ void MainMenu_Init(s32 section) {
         PortMainMenu_WriteRuns(gMainMenu->tex[12] + 0x40, 3, sPortTboOn, sizeof(sPortTboOn) / sizeof(sPortTboOn[0]));
     }
 #endif
-    if(gProgress->mainMenuItem==4)gProgress->mainMenuItem=MAINMENU_TBO;
     gMainMenu->top = gMainMenu->itemCount - 1;
+#ifdef PORT
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_MAINMENU_TAG_TEST"))gProgress->mainMenuItem=MAINMENU_TAG;
+#endif
     for (i = 0; i < gMainMenu->itemCount; i++) {
         if (gMainMenu->items[i] == gProgress->mainMenuItem) {
             gMainMenu->top = i - 1;
@@ -433,24 +542,26 @@ void MainMenu_Draw(void) {
             uv.y1 = uv.y0 + 0x20;
             sprintf(name, "mc_menu_plate_%d", i + 1);
             Flash_FindLabel(flash, name, "mc_menu_text_off", &ref);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, item / 8);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:NULL,NULL);
             Flash_FindLabel(flash, name, "mc_menu_text_on", &ref);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, item / 8);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:NULL,(void*)1);
             uv.x0 = (MM_ICON(item) % 4) * 0x40;
             uv.y0 = (MM_ICON(item) / 4) * 0x40;
             uv.x1 = uv.x0 + 0x40;
             uv.y1 = uv.y0 + 0x40;
             Flash_FindLabel(flash, name, "mc_icon_off", &ref);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
             Flash_ClipSetUv(flash, &ref, &uv);
             uv.x0 = 0;
             uv.y0 = (MM_ICON(item) % 10) * 0x30;
             uv.x1 = 0x30;
             uv.y1 = uv.y0 + 0x30;
             Flash_FindLabel(flash, name, "mc_icon_play", &ref);
+            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
             Flash_ClipSetUv(flash, &ref, &uv);
             Flash_ClipSetTex(flash, &ref, MM_ICON(item) / 10);
             if (item == MAINMENU_CUR(gMainMenu)) {
@@ -467,24 +578,26 @@ void MainMenu_Draw(void) {
         uv.y0 = (item % 8) * 0x20;
         uv.y1 = uv.y0 + 0x20;
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_menu_text_off", &ref);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,NULL);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, item / 8);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:NULL,NULL);
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_menu_text_on", &ref);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)2);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, item / 8);
-            Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_TBO?(void*)PortMainMenu_OnlineLabel:NULL,(void*)1);
         uv.x0 = (MM_ICON(item) % 4) * 0x40;
         uv.y0 = (MM_ICON(item) / 4) * 0x40;
         uv.x1 = uv.x0 + 0x40;
         uv.y1 = uv.y0 + 0x40;
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_icon_off", &ref);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
         Flash_ClipSetUv(flash, &ref, &uv);
         uv.x0 = 0;
         uv.y0 = (MM_ICON(item) % 10) * 0x30;
         uv.x1 = 0x30;
         uv.y1 = uv.y0 + 0x30;
         Flash_FindLabel(flash, "mc_menu_plate_7", "mc_icon_play", &ref);
+        Flash_ClipSetCustomDraw(flash,&ref,item==MAINMENU_ZW?(void*)PortMainMenu_ZwLabel:item==MAINMENU_TAG?(void*)PortMainMenu_TagSprite:NULL,(void*)1);
         Flash_ClipSetUv(flash, &ref, &uv);
         Flash_ClipSetTex(flash, &ref, MM_ICON(item) / 10);
     }
@@ -529,7 +642,8 @@ void MainMenu_Draw(void) {
     }
     IconWin_Draw();
 #ifdef PORT
-    MsgWin_Draw(0, 0, MAINMENU_CUR(gMainMenu)==MAINMENU_TBO ? 0x20+gMainMenu->guide : gMainMenu->voiceLine);
+    if(MAINMENU_CUR(gMainMenu)==MAINMENU_TAG)PortMainMenu_TagDescription();
+    else MsgWin_Draw(0, 0, MAINMENU_CUR(gMainMenu)==MAINMENU_TBO ? 0x20+gMainMenu->guide : gMainMenu->voiceLine);
 #else
     MsgWin_Draw(0, 0, gMainMenu->voiceLine);
 #endif
@@ -592,6 +706,7 @@ void MainMenu_Input(s32 *result) {
         return;
     }
 #ifdef PORT
+    if (MainMenu_UnlockInput()) return;
     {   /* In a lobby (joined from the Dragon Net Battle window, or back here after its match): its screen, in
            Tenkaichi Budokai Online (menu/port_tbo.c; port/src/gs/net_lobby.c) */
         extern int Port_LobbyWantsScreen(void);
@@ -669,7 +784,9 @@ void MainMenu_Input(s32 *result) {
             break;
         case 4:
 #ifdef PORT
-            Port_NetMenuOpen(); /* the port's own online lobby */
+            gPortScreen=PORT_SCREEN_TAG;
+            MAINMENU_COUNT();
+            MAINMENU_CHOOSE(MPROG_MODE_PORT_SCREEN);
 #endif
             break;
         case 5:
@@ -697,6 +814,13 @@ void MainMenu_Input(s32 *result) {
             MAINMENU_CHOOSE(70);
             break;
 #ifdef PORT
+        case MAINMENU_ZW: {
+            extern s32 gPortDuelRole;
+            gPortDuelRole = 3;
+            MAINMENU_COUNT();
+            MAINMENU_CHOOSE(38);
+            break;
+        }
         case MAINMENU_TBO: /* "Tenkaichi Budokai Online": the port's screen mode runs its screens (menu/port_tbo.c) */
             gPortScreen = PORT_SCREEN_TBO;
             MAINMENU_COUNT();
@@ -734,30 +858,39 @@ s32 MainMenu_NativeEnabled(void) {
 }
 
 /* Names and lines by item (0..10, then Tenkaichi Budokai Online), in English, Spanish and Portuguese. */
-static const char *const sNmName[3][12] = {
-    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duel", "Dragon Net Battle", "Evolution Z",
-     "Ultimate Training", "Data Center", "Character Reference", "Options", "Shenron", "Tenkaichi Budokai Online"},
-    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Dragon Net Battle", "Evolution Z",
-     "Entrenamiento definitivo", "Centro de datos", "Referencia de personajes", "Opciones", "Shenlong", "Tenkaichi Budokai Online"},
-    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Dragon Net Battle", "Evolution Z",
-     "Treinamento definitivo", "Central de dados", "Refer\xC3\xAAncia de personagens", "Op\xC3\xA7\xC3\xB5" "es", "Shenlong", "Tenkaichi Budokai Online"},
+static const char *const sNmName[3][13] = {
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duel", "Tag Team", "Evolution Z",
+     "Ultimate Training", "Data Center", "Character Reference", "Options", "Shenron", "Tenkaichi Budokai Online", "Z Warriors"},
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Tag Team", "Evolution Z",
+     "Entrenamiento definitivo", "Centro de datos", "Referencia de personajes", "Opciones", "Shenlong", "Tenkaichi Budokai Online", "Z Warriors"},
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Tag Team", "Evolution Z",
+     "Treinamento definitivo", "Central de dados", "Refer\xC3\xAAncia de personagens", "Op\xC3\xA7\xC3\xB5" "es", "Shenlong", "Tenkaichi Budokai Online", "Z Warriors"},
 };
-static const char *const sNmLine[3][12] = {
+static const char *const sNmLine[3][13] = {
     {"Relive the story of Dragon Ball, battle by battle.", "Missions, sim battles and survival challenges.",
-     "Win the tournaments and climb the ranks.", "Free battles against the CPU or a friend.", "Online battles.",
+     "Win the tournaments and climb the ranks.", "Free battles against the CPU or a friend.", "Team battles, switching fighters mid-fight.",
      "Customise your fighters with Z items.", "Learn the controls and master every technique.",
      "Records, music and everything you have collected.", "Each fighter's story and profile.",
-     "Game settings and saving.", "Make a wish to the eternal dragon.", "Online rooms, quick matches, tag teams and tournaments."},
+     "Game settings and saving.", "Make a wish to the eternal dragon.", "Online rooms, quick matches, tag teams and tournaments.", "Create your own fighters."},
     {"Revive la historia de Dragon Ball combate a combate.", "Misiones, combates simulados y desaf\xC3\xADos de supervivencia.",
-     "Gana los torneos y sube de nivel.", "Combates libres contra la CPU o un amigo.", "Combates en l\xC3\xADnea.",
+     "Gana los torneos y sube de nivel.", "Combates libres contra la CPU o un amigo.", "Combates por equipos, cambiando de luchador en pleno combate.",
      "Personaliza a tus luchadores con objetos Z.", "Aprende los controles y domina cada t\xC3\xA9" "cnica.",
      "R\xC3\xA9" "cords, m\xC3\xBAsica y todo lo que has conseguido.", "La historia y el perfil de cada luchador.",
-     "Ajustes del juego y guardado.", "P\xC3\xAD" "dele un deseo al drag\xC3\xB3n eterno.", "Salas en l\xC3\xADnea, partidas r\xC3\xA1pidas, equipos y torneos."},
+     "Ajustes del juego y guardado.", "P\xC3\xAD" "dele un deseo al drag\xC3\xB3n eterno.", "Salas en l\xC3\xADnea, partidas r\xC3\xA1pidas, equipos y torneos.", "Crea tus propios luchadores."},
     {"Reviva a hist\xC3\xB3ria de Dragon Ball luta a luta.", "Miss\xC3\xB5" "es, lutas simuladas e desafios de sobreviv\xC3\xAAncia.",
-     "Ven\xC3\xA7" "a os torneios e suba de n\xC3\xADvel.", "Lutas livres contra a CPU ou um amigo.", "Lutas online.",
+     "Ven\xC3\xA7" "a os torneios e suba de n\xC3\xADvel.", "Lutas livres contra a CPU ou um amigo.", "Lutas em equipe, trocando de lutador no meio da luta.",
      "Personalize seus lutadores com itens Z.", "Aprenda os controles e domine cada t\xC3\xA9" "cnica.",
      "Recordes, m\xC3\xBAsicas e tudo o que voc\xC3\xAA conquistou.", "A hist\xC3\xB3ria e o perfil de cada lutador.",
-     "Configura\xC3\xA7\xC3\xB5" "es do jogo e salvamento.", "Fa\xC3\xA7" "a um pedido ao drag\xC3\xA3o eterno.", "Salas online, partidas r\xC3\xA1pidas, equipes e torneios."},
+     "Configura\xC3\xA7\xC3\xB5" "es do jogo e salvamento.", "Fa\xC3\xA7" "a um pedido ao drag\xC3\xA3o eterno.", "Salas online, partidas r\xC3\xA1pidas, equipes e torneios.", "Crie seus pr\xC3\xB3prios lutadores."},
+};
+static const char *const sNmShout[3][13] = { /* the caption of the panel, by item */
+    {"KAMEHAMEHA!", "TO THE LIMIT!", "TOURNAMENT!", "FIGHT!", "ONLINE!", "POWER UP!", "TRAINING!", "RECORDS!",
+     "PROFILES!", "SETTINGS", "ARISE, SHENRON!", "ONLINE!", "CREATE!"},
+    {"\xC2\xA1KAMEHAMEHA!", "\xC2\xA1" "AL L\xC3\x8DMITE!", "\xC2\xA1" "AL TORNEO!", "\xC2\xA1" "A PELEAR!", "\xC2\xA1" "EN L\xC3\x8DNEA!",
+     "\xC2\xA1M\xC3\x81S FUERTE!", "\xC2\xA1" "A ENTRENAR!", "\xC2\xA1R\xC3\x89" "CORDS!", "\xC2\xA1PERFILES!", "AJUSTES",
+     "\xC2\xA1SAL, SHENLONG!", "\xC2\xA1" "EN L\xC3\x8DNEA!", "\xC2\xA1" "A CREAR!"},
+    {"KAMEHAMEHA!", "AO LIMITE!", "AO TORNEIO!", "LUTEM!", "ONLINE!", "MAIS FORTE!", "TREINAR!", "RECORDES!",
+     "PERFIS!", "AJUSTES", "APARE\xC3\x87" "A, SHENLONG!", "ONLINE!", "CRIAR!"},
 };
 static const char *const sNmWords[3][3] = { /* the title, confirm, back */
     {"Main Menu", "Enter", "Back"},
@@ -771,6 +904,14 @@ static s32 MainMenu_NativeMode(s32 item) {
     if (item == MAINMENU_TBO) {
         gPortScreen = PORT_SCREEN_TBO;
         return MPROG_MODE_PORT_SCREEN;
+    }
+    if (item == MAINMENU_TAG) { /* (as MainMenu_Input: the R4 base's Tag Team screen) */
+        gPortScreen = PORT_SCREEN_TAG;
+        return MPROG_MODE_PORT_SCREEN;
+    }
+    if (item == MAINMENU_ZW) { /* (as MainMenu_Input: Duel's Z Warriors screen, then back) */
+        gPortDuelRole = 3;
+        return 38;
     }
     return item >= 0 && item < 11 ? modes[item] : 0;
 }
@@ -788,17 +929,16 @@ static s32 MainMenu_NativeRun(void) {
     const char *labels[MAINMENU_ITEM_MAX + 1];
 
     for (i = 0; i < MAINMENU_ITEM_MAX; i++) { /* (as MainMenu_Init) */
-        if (i == 4 || i == MAINMENU_TBO) continue;
+        if (i == MAINMENU_TBO) continue;
         if (i == 10 && (gSaveData->unlockFlags & 0x7F) != 0x7F) continue;
         items[count++] = i;
-        if (i == 3) items[count++] = MAINMENU_TBO;
+        if (i == MAINMENU_TAG) items[count++] = MAINMENU_TBO;
     }
-    if (gProgress->mainMenuItem == 4) gProgress->mainMenuItem = MAINMENU_TBO;
     for (i = 0; i < count; i++) {
         if (items[i] == gProgress->mainMenuItem) cur = i;
     }
     selY = Nui_SelStart(cur);
-    for (i = 0; i < count; i++) labels[i] = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
+    for (i = 0; i < count; i++) labels[i] = sNmName[lang][items[i]];
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         extern int Port_LobbyWantsScreen(void);
@@ -852,36 +992,22 @@ static s32 MainMenu_NativeRun(void) {
 
         Nui_Ground(frames);
 
-        /* the chosen mode's name, very large and faint, behind (it comes in from the right when the cursor moves) */
-        name = sNmName[lang][item];
-        Nui_Upper(upper, name, sizeof(upper));
+        /* the panel on the right: the chosen mode's picture (renders/main_<item>.png, optional) in ink, coming in
+           when the cursor moves, and its caption */
         t = frames - changed < 16 ? (f32)(frames - changed) / 16.0f : 1.0f;
-        Nui_Text(upper, right - 18.0f + (1.0f - t) * 24.0f, 250.0f, 64.0f, right - left - 250.0f, 2,
-                            Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), (s32)(14.0f * t));
+        Nui_Panel(TBO_RENDER_BASE + item, Port_MenuRenderSize(item), sNmShout[lang][item], t, (s32)(128.0f * in));
 
-        /* the chosen mode's render (renders/main_<item>.png, optional), standing on the right over the glow; it
-           slides in and fades up when the cursor moves */
-        {
-            s32 size = Port_MenuRenderSize(item);
-            if (size != 0) {
-                /* between the dragon balls (y 50) and the line above the prompts (y 376), off the right edge */
-                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 310.0f, w, cx, feet = 372.0f;
-                w = h * pw / ph * 0.857f;
-                if (w > (right - left) * 0.42f) { h *= (right - left) * 0.42f / w; w = (right - left) * 0.42f; }
-                cx = right - 70.0f - w * 0.5f + (1.0f - t) * 30.0f;
-                Ps_Sprite(TBO_RENDER_BASE + item, cx - w * 0.5f, feet - h, cx + w * 0.5f, feet,
-                          0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN, (s32)(128.0f * t * in));
-            }
-        }
-
-        /* the heading, the dragon balls of the save */
+        /* the heading, the dragon balls of the save (red: found) */
         Nui_Heading(sNmWords[lang][0], NULL);
         {
-            f32 bx = right - 24.0f;
+            f32 bx = Nui_X0() + Nui_ColW() - 6.0f;
             for (i = 6; i >= 0; i--) { /* (right to left) */
                 s32 lit = (gSaveData->unlockFlags >> i) & 1;
-                Ps_Disc(bx, 42.0f, 5.0f, lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80), lit ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
-                bx -= 15.0f;
+                u32 orange = Ps_Rgba(0xF2, 0x8C, 0x1A, 0x80), shine = Ps_Rgba(0xFF, 0xD8, 0x6A, 0x80);
+                Ps_Disc(bx, 56.0f, 4.6f, NUI_INK, NUI_INK); /* (a dragon ball: orange with a red star; grey: missing) */
+                Ps_Disc(bx, 56.0f, 3.4f, lit ? shine : Ps_Rgba(0xC8, 0xC2, 0xB6, 0x80), lit ? orange : Ps_Rgba(0xB0, 0xAA, 0x9E, 0x80));
+                if (lit) Ps_Disc(bx, 56.4f, 1.1f, NUI_RED, NUI_RED);
+                bx -= 11.0f;
             }
         }
 
@@ -920,21 +1046,30 @@ s32 MainMenu_Run(s32 section) {
     }
 #endif
     MainMenu_Init(section);
+#ifdef PORT
+    sUnlockStep=sUnlockSaving=0;
+#endif
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         Gfx_BeginFrame();
         Pad_Update();
 #ifdef PORT
+        if(getenv("BT4_RENDER_TEST")&&getenv("BT4_MAINMENU_TAG_TEST")){
+            static s32 tagReviewTick;
+            if(++tagReviewTick==400){extern int gPortTagUiCaptureRequest;gPortTagUiCaptureRequest=1;}
+            if(tagReviewTick==430&&getenv("BT4_TAG_MENU_CAPTURE"))gPad[0].gamePressed=PADG_CROSS;
+        }
         if(getenv("BT4_RENDER_TEST")&&getenv("BT4_MAINMENU_REVIEW")){
             static s32 reviewTick,reviewHeld,reviewCaptured;
+            const s32 wanted = getenv("BT4_MAINMENU_ZW_TEST") ? MAINMENU_ZW : MAINMENU_TBO;
             if(ColorFade_IsInDone()&&(gMainMenu->flash[0].flags&MFLASH_PAD)&&!(gMainMenu->flags&MAINMENU_LEAVING)){
                 reviewTick++;
-                if(reviewTick>90&&reviewTick%18==0&&MAINMENU_CUR(gMainMenu)!=MAINMENU_TBO)gPad[0].gameRepeat=PADG_DOWN;
-                if(MAINMENU_CUR(gMainMenu)==MAINMENU_TBO){
+                if(reviewTick>90&&reviewTick%18==0&&MAINMENU_CUR(gMainMenu)!=wanted)gPad[0].gameRepeat=PADG_DOWN;
+                if(MAINMENU_CUR(gMainMenu)==wanted){
                     reviewHeld++;
                     if(reviewHeld==60&&!reviewCaptured){
                         extern int gPortTagUiCaptureRequest;gPortTagUiCaptureRequest=1;reviewCaptured=1;
-                        fprintf(stderr,"main menu review: online selected, description=%d, English=%d\n",0x20+gMainMenu->guide,Port_GameProfileEnglish());
+                        fprintf(stderr,"main menu review: %s selected, description=%d, English=%d\n",wanted==MAINMENU_ZW?"Z Warriors":"online",0x20+gMainMenu->guide,Port_GameProfileEnglish());
                     }
                 }
             }
@@ -958,6 +1093,13 @@ s32 MainMenu_Run(s32 section) {
             MainMenu_Update();
         }
         MainMenu_Draw();
+#ifdef PORT
+        const s32 savingAtStart=sUnlockSaving;
+        if (sUnlockSaving && !McFlow_Update()) {
+            McFlow_Term();
+            sUnlockSaving=0;
+        }
+#endif
         ColorFade_Draw();
         Gfx_EndFrame(1);
         Dma_Flush();
@@ -991,6 +1133,9 @@ s32 MainMenu_Run(s32 section) {
                 gProgress->mainMenuItem = MAINMENU_CUR(gMainMenu);
             }
         } else {
+#ifdef PORT
+            if (savingAtStart) continue;
+#endif
             MainMenu_Input(&result);
         }
     }

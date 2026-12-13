@@ -58,21 +58,20 @@ class AuthorityTests(unittest.TestCase):
             authority.verify_release(config, public, corrupt)
 
     def test_disabled_configuration_performs_no_network_or_writes(self):
-        # The repository's own configuration may have routing switched on (this fork's does), so the test turns it
-        # off in a copy: what it checks is that a disabled configuration touches nothing.
-        config = json.loads((ROOT / 'supabase/online-routing.json').read_text(encoding='utf-8'))
-        config['enabled'] = False
-        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as config_dir:
-            path = Path(config_dir) / 'online-routing.json'
-            path.write_text(json.dumps(config), encoding='utf-8')
-            args = ['online_authority.py', '--config', str(path),
-                    '--state-dir', temp, '--prepare']
+        with tempfile.TemporaryDirectory() as temp:
+            config = json.loads((ROOT / 'supabase/online-routing.json').read_text())
+            config['enabled'] = False
+            config_path = Path(temp) / 'disabled.json'
+            config_path.write_text(json.dumps(config))
+            state = Path(temp) / 'state'
+            args = ['online_authority.py', '--config', str(config_path),
+                    '--state-dir', str(state), '--prepare']
             with patch.object(sys, 'argv', args), patch.object(authority, 'request') as request, \
                  patch.object(authority, 'write_config') as write:
                 authority.main()
                 request.assert_not_called()
                 write.assert_not_called()
-                self.assertEqual(list(Path(temp).iterdir()), [])
+                self.assertFalse(state.exists())
 
     def test_fencing_refuses_unpublished_policy(self):
         config = dict(schema=1, enabled=True, minimum='0.1.39.5-R4', release_tag='v0.1.39.5-R4',

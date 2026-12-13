@@ -6,10 +6,16 @@
  * the game does not have; which screen runs is gPortScreen, set before the mode is chosen. See docs/port/menus.md.
  */
 #define MPROG_MODE_PORT_SCREEN 80 /* (the game's modes end at 70) */
+#define PORT_TBO_NATIVE_TRAINING 5
+#define PORT_TBO_DIOS_REPLAY 6
+#define PORT_TBO_OPEN_TAG 4 /* open the dedicated Tag Team menu from the online hub */
 
 enum {
     PORT_SCREEN_NONE,
     PORT_SCREEN_TBO, /* Tenkaichi Budokai Online (menu/port_tbo.c) */
+    PORT_SCREEN_TAG,
+    PORT_SCREEN_TAG_OFFLINE,
+    PORT_SCREEN_TAG_ONLINE,
 };
 
 extern s32 gPortScreen; /* the screen the mode runs next (PORT_SCREEN_*) */
@@ -45,6 +51,11 @@ f32 Ps_Y(f32 y);
 u32 Ps_Uv(f32 t);
 void Ps_SpriteScreen(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha);
 void Ps_Sprite(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha);
+/* A texture of one of the game's own texture files (a TexFile, as Res_RelocateOffsets leaves it) over a box of the
+   page; u, v are 0..1 of its power-of-two size (Ps_GameTexW / H in texels). */
+void Ps_GameTex(void *file, s32 idx, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha);
+s32 Ps_GameTexW(void *file, s32 idx);
+s32 Ps_GameTexH(void *file, s32 idx);
 f32 Ps_PicW(s32 id);
 f32 Ps_PicH(s32 id);
 void Ps_Stand(s32 id, f32 cx, f32 feet, f32 height, s32 alpha);
@@ -75,8 +86,8 @@ f32 Ps_ButtonW(s32 kind, f32 size);
 void Ps_Button(s32 kind, f32 cx, f32 cy, f32 size);
 void Ps_PromptsClear(void); /* once a frame, before the page sets its prompts */
 void Ps_Prompt(s32 kind, char *label);
-f32 Ps_PromptX(s32 k);
 void Ps_PromptsDraw(void);
+void Ps_PromptsDrawAt(f32 right);
 void Ps_Text(f32 x, f32 y, char *s, f32 scale, f32 width, s32 style);
 void Ps_Disc(f32 cx, f32 cy, f32 r, u32 mid, u32 edge);
 #endif

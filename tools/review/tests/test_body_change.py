@@ -24,12 +24,17 @@ void BtlChar_SavePlacement(BtlMgrChr *p){(void)p;}
 void BtlMember_ClearQueuedDamage(BtlMgrChr *p){(void)p;}
 void BtlChar_SetFlag(BtlMgrChr *p,s32 flag){(void)p;(void)flag;}
 void BtlChar_ClearFlag(BtlMgrChr *p,s32 flag){(void)p;(void)flag;}
-s32 BtlChange_TryRequestChara(s32 actor,s32 chara,s32 costume,s32 variant,s32 anim,s32 unk,s32 voice){
+s32 BtlChange_RequestBody(s32 actor,s32 chara,s32 costume,s32 variant){
     assert(actor>=0&&actor<count&&chara==sBody[actor].chara&&costume==sBody[actor].costume);
-    assert(variant==sBody[actor].variant&&anim==-1&&unk==-1&&voice==-1);
+    assert(variant==sBody[actor].variant);
     if(!allowQueue)return 0;++requests;++requested[actor];return 1;
 }
 s32 BtlChange_IsLoadedFor(s32 actor){return actor==loadActor;}
+s32 BtlChange_IsBodyFor(s32 actor){return actor==loadActor;}
+s32 BtlChange_PendingFor(s32 actor){(void)actor;return 0;}
+void BtlAct_ClearQueue(BtlMgrChr *p){(void)p;}
+s32 BtlParam_GetAuraKind(BtlMgrChr *p){(void)p;return 0;}
+void BtlObj_SetColorPreset(BtlMgrObj *o,s32 a,s32 b){(void)o;(void)a;(void)b;}
 void BtlChange_SetReady(s32 actor){assert(actor==loadActor);}
 void BtlChange_SetDone(s32 actor){assert(actor==loadActor);++done;loadActor=-1;}
 void BtlAnim_Request(BtlMgrChr *p,s32 anim,f32 frame){(void)p;assert(anim==0&&frame==0);}
@@ -42,16 +47,15 @@ void BtlMember_LoadParams(BtlMgrChr *p,s32 index,s32 a,f32 b,s32 c){
     g->healthMax=g->health=99999;g->kiMax=100;g->blastMax=200;
 }
 static void finish_load(int actor){
-    loadActor=actor;Bt4BodyChange_Action(&fighters[actor],1);
+    loadActor=actor;Bt4BodyChange_Update();
     assert(sBody[actor].state==BODY_READY);
     assert(Bt4BodyChange_OnModelLoaded(&fighters[actor]));
-    Bt4BodyChange_Action(&fighters[actor],1);assert(sBody[actor].state==BODY_DONE);
+    assert(sBody[actor].state==BODY_LOADED);
+    Bt4BodyChange_Update();
+    assert(sBody[actor].state==BODY_DONE||!Bt4BodyChange_Active(actor));
 }
 static void leave_pair(int a,int b){
-    Bt4BodyChange_Action(&fighters[a],1);assert(fighters[a].action==0xB);
-    Bt4BodyChange_Action(&fighters[a],3);
-    Bt4BodyChange_Action(&fighters[b],1);assert(fighters[b].action==0xB);
-    Bt4BodyChange_Action(&fighters[b],3);Bt4BodyChange_Update();
+    assert(fighters[a].action==0xB&&fighters[b].action==0xB);
     assert(!Bt4BodyChange_Active(a)&&!Bt4BodyChange_Active(b));
 }
 int main(void){
@@ -69,12 +73,13 @@ int main(void){
     Bt4BodyChange_Queue(0,1);Bt4BodyChange_Update();assert(!requests);
     fighters[0].action=0xB;fighters[1].action=0xD0;Bt4BodyChange_Update();
     assert(fighters[0].action==0x103&&fighters[1].action==0x103);
-    allowQueue=0;Bt4BodyChange_Action(&fighters[0],0);Bt4BodyChange_Action(&fighters[0],1);
-    assert(!requests&&sBody[0].state==BODY_REQUEST);
+    allowQueue=0;Bt4BodyChange_Action(&fighters[0],1);Bt4BodyChange_Update();
+    assert(!requests&&sBody[0].state==BODY_REQUEST&&sBody[1].state==BODY_REQUEST);
     assert(!memcmp(&originalA,BtlMember_GetActive(&fighters[0]),sizeof(originalA)));
-    allowQueue=1;Bt4BodyChange_Action(&fighters[0],1);Bt4BodyChange_Action(&fighters[1],0);Bt4BodyChange_Action(&fighters[1],1);
+    allowQueue=1;Bt4BodyChange_Update();
     assert(requests==2&&requested[0]==1&&requested[1]==1);
-    finish_load(0);Bt4BodyChange_Action(&fighters[0],1);assert(fighters[0].action==0x103);
+    assert(sBody[0].state==BODY_LOADING&&sBody[1].state==BODY_LOADING);
+    finish_load(0);assert(fighters[0].action==0x103&&fighters[1].action==0x103);
     finish_load(1);leave_pair(0,1);
     BtlMgrMember *a=BtlMember_GetActive(&fighters[0]),*b=BtlMember_GetActive(&fighters[1]);
     assert(a->chara==originalB.chara&&a->costume==originalB.costume&&a->gauge.unk20==originalB.gauge.unk20);
@@ -84,8 +89,7 @@ int main(void){
     assert(a->gauge.ki==originalA.gauge.ki&&b->gauge.ki==originalB.gauge.ki);
     assert(fighters[0].pad==9&&fighters[1].pad==8&&!memcmp(&untouched,&fighters[3],sizeof(untouched)));
     /* Reverse casting order and non-adjacent actors must not use actor XOR 1. */
-    Bt4BodyChange_Queue(9,2);Bt4BodyChange_Update();
-    Bt4BodyChange_Action(&fighters[9],1);Bt4BodyChange_Action(&fighters[2],1);
+    Bt4BodyChange_Queue(9,2);Bt4BodyChange_Update();Bt4BodyChange_Update();
     finish_load(2);finish_load(9);leave_pair(9,2);
     assert(BtlMember_GetActive(&fighters[9])->chara==102&&BtlMember_GetActive(&fighters[2])->chara==109);
     /* No revival if the victim dies before the exchange begins. */

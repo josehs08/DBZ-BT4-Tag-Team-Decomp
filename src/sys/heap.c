@@ -264,6 +264,42 @@ void Heap_Init(void) {
     Heap_Create();
 }
 
+#ifdef PORT
+/* PC build: while the spill is on (the 3D model in the character select, view_a_d.c), a request the heap cannot
+   meet comes from the port's own memory instead. Those blocks are aligned by hand, so the pair (aligned, raw) is
+   kept to give the raw one back in Heap_Free. */
+#define HEAP_SPILL_MAX 64
+static s32 sHeapSpill;
+static u32 sHeapSpillAt[HEAP_SPILL_MAX][2];
+
+void Heap_SetSpill(s32 on) {
+    sHeapSpill = on;
+}
+
+static void *Heap_SpillAlloc(s32 size, u32 align) {
+    extern unsigned Port_GameBigAlloc(int size);
+    u32 raw, at;
+    s32 i;
+
+    if (align < 16) {
+        align = 16;
+    }
+    for (i = 0; i < HEAP_SPILL_MAX && sHeapSpillAt[i][0] != 0; i++) {
+    }
+    if (i == HEAP_SPILL_MAX) {
+        return NULL;
+    }
+    raw = Port_GameBigAlloc(size + (s32)align);
+    if (raw == 0) {
+        return NULL;
+    }
+    at = (raw + align - 1) & ~(align - 1);
+    sHeapSpillAt[i][0] = at;
+    sHeapSpillAt[i][1] = raw;
+    return (void *)at;
+}
+#endif
+
 void *Heap_Alloc(s32 size, u32 align, s32 fromTail, s32 heap) {
     HeapBlock *block = Heap_AllocBlock(size, align, fromTail, heap);
     void *data = NULL;
@@ -271,6 +307,11 @@ void *Heap_Alloc(s32 size, u32 align, s32 fromTail, s32 heap) {
     if (block != NULL) {
         data = (void *)block->data;
     }
+#ifdef PORT
+    else if (sHeapSpill && size > 0) {
+        data = Heap_SpillAlloc(size, align);
+    }
+#endif
     return data;
 }
 
@@ -281,6 +322,14 @@ void Heap_Free(void *ptr) {
     {
         /* PC build: a block that is not the heap's (a large stage buffer, battle_load.c) goes back to the port */
         extern int Port_GameBigFree(unsigned addr);
+        s32 i;
+        for (i = 0; i < HEAP_SPILL_MAX; i++) {
+            if (sHeapSpillAt[i][0] != 0 && sHeapSpillAt[i][0] == (u32)ptr) {
+                Port_GameBigFree(sHeapSpillAt[i][1]);
+                sHeapSpillAt[i][0] = sHeapSpillAt[i][1] = 0;
+                return;
+            }
+        }
         if (Port_GameBigFree((u32)ptr)) {
             return;
         }

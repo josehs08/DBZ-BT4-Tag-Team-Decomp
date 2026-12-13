@@ -6,6 +6,10 @@
 #include "../../port/src/gs/online_language.h"
 
 #ifdef PORT
+#include <stdio.h>
+#include <stdlib.h>
+#include "menu/bt4_title_event.h"
+#include "plat_songs.h"
 /*
  * PC only: the progress mode of the port's own screens (include/menu/port_screen.h, docs/port/menus.md). The game
  * has no mode to spare for a new screen, so the screens run in one that Progress_Main (menu_a_b.c) hands to
@@ -14,9 +18,18 @@
  */
 
 extern s32 PortTbo_Run(void); /* menu/port_tbo.c: 1 = left for "Train While Waiting" (its fight is set up) */
+extern void PortTbo_TagEntry(s32 entry),PortTbo_TagOfflineMode(s32 mode);
+extern void Port_TagClose(void);
+extern s32 Port_TagPhase(void),Port_TagOfflineMode(void),TagBattle_TakeReturn(void);
+static s32 sTagMenuOrigin;
+enum { TAG_FROM_TBO=-1 };
+
 extern s32 TeamSel_TagRun(s32 section);
 
 s32 gPortScreen;
+s32 PortTag_DedicatedMenu(void){
+    return gPortScreen==PORT_SCREEN_TAG_OFFLINE||gPortScreen==PORT_SCREEN_TAG_ONLINE;
+}
 
 /* ---------------------------------------------------------------------------------------------- how a screen draws
    The kit every screen of the port's own draws with (it began as Tenkaichi Budokai Online's, menu/port_tbo.c): the
@@ -249,6 +262,92 @@ void Ps_Sprite(s32 id, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f
 }
 
 
+/* One texture of a texture file of the game's own (a TexFile: a character's chip, a portrait), its part u, v (0..1 of
+   the texture's power-of-two size) over a box of the page. The pixels go to the block the game's 2D pictures are
+   uploaded to (Sprite_DrawList's), just before the sprite, as the game does it. */
+typedef struct PsTexEntry { /* (include/sys/gfxm_b_b.h TexEntry, TexFile: that header clashes with menu_a.h here) */
+    u32 pixOfs, clutOfs;
+    s32 pixSize, clutSize, tbpStep, cbpStep;
+    u32 pixBlt, clutBlt;
+    s32 tbpOfs, cbpOfs;
+    u8 unk28[8];
+    u64 tex0;
+    void *pix, *clut;
+} PsTexEntry;
+typedef struct PsTexFile {
+    u32 count, entOfs;
+    u8 unk08[8];
+    PsTexEntry *ent;
+} PsTexFile;
+extern void TexFile_UploadOne(void *file, s32 index, s32 tbp, s32 cbp);
+extern void Dma_AddTexFlush(void);
+#define PS_GAME_TBP 0x3000 /* (include/sys/sprite.h SPRITE_TBP, SPRITE_CBP_LIST) */
+#define PS_GAME_CBP 0x3040
+
+/* The texture's width and height in texels (TW, TH of its TEX0), 0 when the file has no such texture. */
+s32 Ps_GameTexW(void *file, s32 idx) {
+    PsTexFile *f = (PsTexFile *)file;
+    if (f == NULL || f->ent == NULL || idx < 0 || (u32)idx >= f->count) return 0;
+    return 1 << (s32)((f->ent[idx].tex0 >> 26) & 0xF);
+}
+s32 Ps_GameTexH(void *file, s32 idx) {
+    PsTexFile *f = (PsTexFile *)file;
+    if (f == NULL || f->ent == NULL || idx < 0 || (u32)idx >= f->count) return 0;
+    return 1 << (s32)((f->ent[idx].tex0 >> 30) & 0xF);
+}
+
+void Ps_GameTex(void *file, s32 idx, f32 x0, f32 y0, f32 x1, f32 y1, f32 u0, f32 v0, f32 u1, f32 v1, u32 tint, s32 alpha) {
+    PsTexFile *f = (PsTexFile *)file;
+    PsTexEntry *e;
+    f32 tw, th;
+    u64 *p;
+    x0 = Ps_X(x0); x1 = Ps_X(x1); y0 = Ps_Y(y0); y1 = Ps_Y(y1);
+    if (f == NULL || f->ent == NULL || idx < 0 || (u32)idx >= f->count || alpha <= 0 || x1 <= x0 || y1 <= y0) {
+        return;
+    }
+    e = &f->ent[idx];
+    if (e->pixOfs == 0) {
+        return;
+    }
+    if (alpha > 0x80) alpha = 0x80;
+    tw = (f32)(1 << (s32)((e->tex0 >> 26) & 0xF));
+    th = (f32)(1 << (s32)((e->tex0 >> 30) & 0xF));
+    TexFile_UploadOne(f, idx, PS_GAME_TBP, e->clutOfs != 0 ? PS_GAME_CBP + e->cbpOfs : -1);
+    Dma_AddTexFlush();
+    p = Dma_BeginDirect();
+    p[0] = 4 | (1ULL << 15) | (1ULL << 60);
+    p[1] = 0xE;
+    p += 2;
+    p[0] = 0x44;
+    p[1] = 0x42; /* ALPHA_1 */
+    p += 2;
+    p[0] = 0x60;
+    p[1] = 0x14; /* TEX1_1: bilinear */
+    p += 2;
+    p[0] = 0x30000;
+    p[1] = 0x47; /* TEST_1 */
+    p += 2;
+    p[0] = 5;
+    p[1] = 0x08; /* CLAMP_1 */
+    p += 2;
+    p[0] = 1 | (1ULL << 15) | (1ULL << 58) | (8ULL << 60);
+    p[1] = 0x535306E1; /* RGBAQ, (A+D: nothing), TEX0_1, PRIM, UV, XYZ2, UV, XYZ2 */
+    p += 2;
+    p[0] = (u64)(tint & 0xFFFFFF) | ((u64)alpha << 24);
+    p[1] = 0;
+    p += 2;
+    p[0] = e->tex0 | ((u64)(PS_GAME_CBP + e->cbpOfs) << 37) | (1ULL << 34) | PS_GAME_TBP;
+    p[1] = 0x156;
+    p += 2;
+    p[0] = (u64)(u32)(s32)(u0 * tw * 16.0f) | ((u64)(u32)(s32)(v0 * th * 16.0f) << 16);
+    p[1] = (u64)((s32)(x0 * 16.0f) + 0x7000) | ((u64)((s32)(y0 * 16.0f) + 0x7200) << 16);
+    p += 2;
+    p[0] = (u64)(u32)(s32)(u1 * tw * 16.0f) | ((u64)(u32)(s32)(v1 * th * 16.0f) << 16);
+    p[1] = (u64)((s32)(x1 * 16.0f) + 0x7000) | ((u64)((s32)(y1 * 16.0f) + 0x7200) << 16);
+    p += 2;
+    Dma_EndDirect(p);
+}
+
 f32 Ps_PicW(s32 id) {
     return (f32)sTboSize[id][0];
 }
@@ -423,8 +522,6 @@ void Ps_TextExOuterXY(f32 x, f32 y, char *str, f32 scaleX, f32 scaleY, f32 width
                       u32 top, u32 bottom, u32 line, u32 outer, f32 outerWidth) {
     extern int Port_MenusWide(void),gPortMenuMode;
     extern int Port_UpdateMenuScreen(void);
-    /* Every online submenu uses this path, not just the hub's six buttons.
-       Preserve the centre of each row while enlarging small labels. */
     if(gPortMenuMode&&Port_UpdateMenuScreen()==52&&scaleY<.85f){
         y-=PS_CELL_UNITS*scaleY*.10f;scaleX*=1.20f;scaleY*=1.20f;
     }
@@ -547,6 +644,18 @@ void Ps_MsgLiteral(f32 x,f32 y,char *str,f32 scale,s32 alpha){Ps_MsgDraw(x,y,str
 /* ---- the pad's buttons ---- */
 /* kind: 0 cross, 1 square, 2 triangle, 3 left / right, 4 circle, 7 START */
 s32 Ps_ButtonPic(s32 kind) {
+#ifdef PORT
+    extern int PortInput_XboxGlyphs(int player);
+    if (PortInput_XboxGlyphs(0)) {
+        switch (kind) {
+        case 0: return TBO_BTN_XBOX_A;
+        case 1: return TBO_BTN_XBOX_X;
+        case 2: return TBO_BTN_XBOX_Y;
+        case 4: return TBO_BTN_XBOX_B;
+        case 7: return TBO_BTN_XBOX_MENU;
+        }
+    }
+#endif
     switch (kind) {
     case 1:
         return TBO_BTN_SQUARE;
@@ -563,12 +672,18 @@ s32 Ps_ButtonPic(s32 kind) {
 }
 
 f32 Ps_ButtonW(s32 kind, f32 size) {
+    if (kind == 8) return size * 1.75f;
     s32 id = Ps_ButtonPic(kind);
 
     return size * Ps_PicW(id) / Ps_PicH(id) * 0.857f;
 }
 
 void Ps_Button(s32 kind, f32 cx, f32 cy, f32 size) {
+    if (kind == 8) {
+        const f32 scale = size / 19.0f;
+        Ps_Msg(cx - size * 0.82f, cy - 6.0f * scale, "Select", 0.66f * scale, 0x80);
+        return;
+    }
     Ps_Icon(Ps_ButtonPic(kind), cx, cy, size, 0x80);
 }
 
@@ -589,26 +704,29 @@ void Ps_Prompt(s32 kind, char *label) {
     }
 }
 
-f32 Ps_PromptX(s32 k) { /* where prompt k starts: laid from the right edge leftwards */
-    f32 x = 470.0f;
-    s32 i;
-
-    for (i = sPsPromptCount - 1; i >= k; i--) {
-        x -= Ps_MsgWidth(sPsPromptLabel[i], 1.0f) + Ps_ButtonW(sPsPromptKind[i], 19.0f) + 16.0f;
+static f32 Ps_PromptX(s32 first, f32 right, f32 scale) {
+    for (s32 i = sPsPromptCount - 1; i >= first; i--) {
+        right -= (Ps_MsgWidth(sPsPromptLabel[i], 1.0f) +
+                  Ps_ButtonW(sPsPromptKind[i], 19.0f) + 16.0f) * scale;
     }
-    return x;
+    return right;
+}
+
+void Ps_PromptsDrawAt(f32 right) {
+    const f32 width = right - Ps_PromptX(0, right, 1.0f);
+    const f32 available = right - 12.0f;
+    const f32 scale = width > available && available > 0.0f ? available / width : 1.0f;
+    for (s32 k = 0; k < sPsPromptCount; k++) {
+        const f32 bw = Ps_ButtonW(sPsPromptKind[k], 19.0f * scale);
+        const f32 x = Ps_PromptX(k, right, scale);
+        Ps_Button(sPsPromptKind[k], x + bw * 0.5f, 425.0f, 19.0f * scale);
+        Ps_Msg(x + bw + 5.0f * scale, 425.0f - (PS_MSG_BASE - PS_MSG_CAP * 0.5f) * scale,
+               sPsPromptLabel[k], scale, 0x80);
+    }
 }
 
 void Ps_PromptsDraw(void) {
-    s32 k;
-
-    for (k = 0; k < sPsPromptCount; k++) {
-        f32 bw = Ps_ButtonW(sPsPromptKind[k], 19.0f);
-        f32 x = Ps_PromptX(k);
-
-        Ps_Button(sPsPromptKind[k], x + bw * 0.5f, 425.0f, 19.0f);
-        Ps_Msg(x + bw + 5.0f, 425.0f - (PS_MSG_BASE - PS_MSG_CAP * 0.5f), sPsPromptLabel[k], 1.0f, 0x80); /* its capitals beside the button's middle */
-    }
+    Ps_PromptsDrawAt(470.0f);
 }
 
 void Ps_Text(f32 x, f32 y, char *s, f32 scale, f32 width, s32 style) {
@@ -649,6 +767,56 @@ void Ps_Disc(f32 cx, f32 cy, f32 r, u32 mid, u32 edge) {
 
 
 
+/* Both entry points use the same Tag Team menu and return to their caller. */
+static void Ps_OnlineMusic(void) {
+    extern void Port_SettingText(const char *, const char *, char *, int);
+    extern void Port_AdxOnlineMusicLoop(int);
+    char selected[96];
+    Port_SettingText("online_menu_music","default",selected,sizeof(selected));
+    s32 id = PortSongs_OnlineSelection(selected);
+    if (!strcmp(selected,"fukkatsu")) {
+        char path[512];
+        if (Port_TitleEventPath(BT4_TITLE_OST,0,path,sizeof(path))) id = BT4_TITLE_OST;
+    }
+    if (getenv("BT3_BGM_DEBUG")) fprintf(stderr,"Online menu soundtrack: %d\n",id);
+    Port_AdxOnlineMusicLoop(1);
+    Bgm_Play(id);
+    Port_AdxOnlineMusicLoop(0);
+}
+
+static s32 PortTag_Run(s32 section,s32 origin,s32 reselect){
+    s32 result;
+    sTagMenuOrigin=origin;
+    if(reselect&&Port_TagPhase()==2&&TeamSel_TagRun(2))goto fight;
+    do{
+        if(Port_TagOfflineMode())Port_TagClose();
+        PortTbo_TagEntry(section);
+        if (origin == TAG_FROM_TBO) Ps_OnlineMusic();
+        else Bgm_Play(0x816+2);
+        result=PortTbo_Run();
+        if(result==2){
+            if(TeamSel_TagRun(2))goto fight;
+            s32 mode=Port_TagOfflineMode();
+            section=mode==3?3:mode?1:2;
+        }
+    }while(result==2);
+    PortTbo_TagEntry(0);
+    Adx_StopAll();
+    return 0;
+fight:
+    PortTbo_TagEntry(0);
+    Adx_StopAll();
+    gProgress->mode=MPROG_MODE_PORT_SCREEN;
+    gPortScreen=Port_TagOfflineMode()?PORT_SCREEN_TAG_OFFLINE:PORT_SCREEN_TAG_ONLINE;
+    return 3;
+}
+
+s32 PortTagOffline_Run(s32 mode,s32 origin,s32 reselect){
+    if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_OFFLINE_TEST")&&atoi(getenv("BT4_TAG_OFFLINE_TEST"))==4)mode=4;
+    PortTbo_TagOfflineMode(mode);
+    return PortTag_Run(mode==3?3:1,origin,reselect);
+}
+
 s32 PortScreen_Main(void) {
     s32 screen = gPortScreen;
     s32 result = 0;
@@ -658,7 +826,25 @@ s32 PortScreen_Main(void) {
         gMenuArc5 = File_LoadSync(gProgress->baseFile, NULL, 0);
     }
     switch (screen) {
+    case PORT_SCREEN_TAG_ONLINE:
+    case PORT_SCREEN_TAG_OFFLINE:{
+        s32 back=TagBattle_TakeReturn();
+        s32 section=screen==PORT_SCREEN_TAG_ONLINE?2:Port_TagOfflineMode()==3?3:1;
+        if(back==2&&screen==PORT_SCREEN_TAG_ONLINE)Port_TagClose();
+        if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_OFFLINE_TEST"))
+            fprintf(stderr,"tag offline: back=%d origin=%d\n",back,sTagMenuOrigin);
+        if(PortTag_Run(section,sTagMenuOrigin,back==1))return 3;
+        if(sTagMenuOrigin==TAG_FROM_TBO){
+            gProgress->mode=MPROG_MODE_PORT_SCREEN;
+            gPortScreen=PORT_SCREEN_TBO;
+        }else gProgress->mode=sTagMenuOrigin==MPROG_MODE_PORT_SCREEN?4:sTagMenuOrigin;
+        return 0;}
+    case PORT_SCREEN_TAG:
+        if(PortTag_Run(1,MPROG_MODE_PORT_SCREEN,0))return 3;
+        gProgress->mode=4;
+        break;
     case PORT_SCREEN_TBO:
+        PortTbo_TagEntry(0);
         {extern s32 Port_TagNetwork(void),Port_TagPhase(void),Port_TagResultChoice(void),TagBattle_ConfigureLocal(void);
         if(Port_TagNetwork()&&Port_TagPhase()==3&&Port_TagResultChoice()==0&&TagBattle_ConfigureLocal()){
             gProgress->mode=80;gPortScreen=PORT_SCREEN_TBO;return 3;
@@ -672,13 +858,20 @@ s32 PortScreen_Main(void) {
         if(back==1 || (Port_TagPhase()==2 && Port_TagResultChoice()==1)) {
             if(TeamSel_TagRun(2)){result=3;gProgress->mode=80;gPortScreen=PORT_SCREEN_TBO;break;}
         }}
-        Bgm_Play(0x816 + 2);
+        Ps_OnlineMusic();
         do {
             result = PortTbo_Run();
+            if(result==PORT_TBO_OPEN_TAG){
+                Adx_StopAll();
+                if(PortTag_Run(2,TAG_FROM_TBO,0))return 3;
+                Ps_OnlineMusic();
+                continue;
+            }
             if (result == 2 && TeamSel_TagRun(2)) { result=3; break; }
-        } while (result == 2);
+        } while (result == 2 || result == PORT_TBO_OPEN_TAG);
         Adx_StopAll();
-        if(result==3){gProgress->mode=80;gPortScreen=PORT_SCREEN_TBO;}
+        if(result==3||result==PORT_TBO_DIOS_REPLAY){gProgress->mode=80;gPortScreen=PORT_SCREEN_TBO;result=3;}
+        else if(result==PORT_TBO_NATIVE_TRAINING){gProgress->mode=44;result=0;}
         else gProgress->mode = result ? 45 : 4; /* training, or back to the main menu */
         break;
     default:

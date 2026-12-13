@@ -81,6 +81,12 @@ the same entries and make the same choices; the game's own menus are used in
 online sessions and when the option is off (`native_main_menu`,
 `BT3_NATIVE_MENU`). Duel's "Battle settings" opens the disc's menu.
 
+They are drawn in a manga style: paper, ink and screen tone with red accents,
+the list on the left, a panel on the right with the entry's picture in ink
+(grey with more contrast, whatever colours the PNG has) and a speech balloon
+with the description and the prompts. Titles use the display face of
+`fonts.tsv` (use 8: Bangers, SIL Open Font License); without one, the Menu font.
+
 ### Renders
 
 Each entry can show a picture on the right: `renders/main_<n>.png` next to the
@@ -94,9 +100,25 @@ BT4_CUTOUT=1 BT3_DEMO=1 BT3_CHARA=<id> BT3_SHOT=60 ./BT4decomp
 python3 port/tools/cutout_renders.py port/build/shots/gpu_00600.ppm renders/main_0.png --box x0,y0,x1,y1
 ```
 
+### Character select renders
+
+With the new menus on, the one-on-one character select shows each side's
+character as a render of its 3D model in place of the disc's portrait:
+`renders/chara_<id>_<costume>.png`, else `renders/chara_<id>.png`, next to the
+program. A character without a file keeps its portrait. `port/tools/chara_renders.py`
+makes them in a batch from an installed game, one demo battle per character:
+
+```sh
+python3 port/tools/chara_renders.py --ids 0-160 --box x0,y0,x1,y1
+```
+
+Make one with `--keep` first to choose `--box` from its screenshot.
+`BT4_CHARA_RENDER=dx,dy,w,h` moves and sizes the box the render stands in
+(from the portrait's place, in the screen's 512 x 448 pixels; default 0,0,256,290).
+
 ## Limits
 
 - Real shadow maps are not implemented: stage geometry reaches the renderer in
   screen space, without the world positions a shadow map needs.
-- Only the main menu and Duel have native versions so far; the other menus improve through textures.
+- Only the main menu and Duel have native versions so far, and the one-on-one character select shows renders; the other menus improve through textures.
 - A replacement piece must keep the same skinning: two bones per piece.

@@ -2,6 +2,8 @@
 #include "port_variant.h"
 #include "menu/menu_g.h"
 #ifdef PORT
+#include "plat_songs.h"
+#include "battle/ai_brain.h"
 extern int Port_NetSession(void); /* port/src/gs/net.c */
 extern int Port_NetLobbyOwnerSide(void); /* port/src/gs/net.c: in a lobby's match, the owner's side; -1 otherwise */
 #endif
@@ -155,22 +157,16 @@ static s32 DuelMenu_NativeRun(void) {
         in = 1.0f - (1.0f - t) * (1.0f - t);
         slide = (1.0f - in) * -30.0f;
         Nui_Ground(frames);
-        {   /* the duel's render (renders/main_3.png, as on the main menu), on the right */
-            s32 size = Port_MenuRenderSize(3);
+        {   /* the panel on the right with the duel's picture (renders/main_3.png, as on the main menu) */
+            static const char *const shout[3] = {"FIGHT!", "\xC2\xA1" "A PELEAR!", "LUTEM!"};
             f32 a = frames < 20 ? (f32)frames / 20.0f : 1.0f;
-            if (size != 0) {
-                f32 pw = (f32)((u32)size >> 16), ph = (f32)(size & 0xFFFF), h = 310.0f, w, cx, feet = 372.0f;
-                w = h * pw / ph * 0.857f;
-                if (w > (right - Ps_Left()) * 0.42f) { h *= (right - Ps_Left()) * 0.42f / w; w = (right - Ps_Left()) * 0.42f; }
-                cx = right - 70.0f - w * 0.5f;
-                Ps_Sprite(TBO_RENDER_BASE + 3, cx - w * 0.5f, feet - h, cx + w * 0.5f, feet, 0.0f, 0.0f, 1.0f, 1.0f, PS_PLAIN,
-                          (s32)(128.0f * a));
-            }
+            Nui_Panel(TBO_RENDER_BASE + 3, Port_MenuRenderSize(3), shout[lang], a, (s32)(128.0f * a));
         }
         Nui_Heading(sDnTitle[lang], crumb);
-        for (i = 0; i < 3 && level > 0; i++) { /* (the steps: a dot per level, the current one lit) */
-            Ps_Disc(right - 24.0f - 15.0f * (f32)(2 - i), 42.0f, 4.0f, i <= level ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80),
-                    i <= level ? NUI_ACCENT : Ps_Rgba(0x5A, 0x5A, 0x66, 0x80));
+        for (i = 0; i < 3 && level > 0; i++) { /* (the steps: a dot per level, the current one red) */
+            f32 dx = Nui_X0() + Nui_ColW() - 6.0f - 10.0f * (f32)(2 - i);
+            Ps_Disc(dx, 56.0f, 4.0f, NUI_INK, NUI_INK);
+            Ps_Disc(dx, 56.0f, 2.8f, i <= level ? NUI_RED : NUI_PAPER, i <= level ? NUI_RED : NUI_PAPER);
         }
         Nui_List(labels, count, cur, dim, &selY, frames, slide, 0x80);
         Nui_Foot(line, sDnWords[lang][0], sDnWords[lang][1]);
@@ -206,6 +202,11 @@ static s32 DuelMenu_Choose(void) {
 #endif
 
 /* Runs the duel mode's screens until one of them leaves the mode. */
+#ifdef PORT
+extern s32 gPortDuelRole;
+extern s32 PortModMgr_Run(void);
+extern s32 PortZw_Run(void);
+#endif
 s32 Duel_Main(void) {
     s32 bgm = 0;
     s32 done = 0;
@@ -214,18 +215,75 @@ s32 Duel_Main(void) {
     if (gMenuArc5 == NULL) {
         gMenuArc5 = File_LoadSync(gProgress->baseFile, NULL, 0);
     }
+#ifdef PORT
+    if (getenv("BT4_RENDER_TEST") && getenv("BT3_ZW_TEST")) gPortDuelRole = 3;
+    if (gPortDuelRole == 3) { /* opened from the main menu's Z Warriors item: its screen, then back; it can leave for the
+                                 character select (back to it after) or a test fight (its pause menu comes back) */
+        s32 to;
+
+        while (1) {
+            Bgm_Play(0x10B16 + 2);
+            to = PortZw_Run();
+            Adx_StopAll();
+            if (to != 2) {
+                break;
+            }
+            CharSel_Run(2); /* (the real character select: the CUSTOM slot shows the warriors) */
+            Adx_StopAll();
+        }
+        gPortDuelRole = 0;
+        if (to == 1) { /* the test fight is set up: the Training runs it */
+            gProgress->mode = 45;
+            result = 1;
+        } else {
+            gProgress->mode = 4;
+            result = 0;
+        }
+        done = 1;
+    }
+    if (gPortDuelRole == 2) { /* opened from the main menu's Mod Manager item: its screen, then back */
+        Bgm_Play(0x10B16 + 2); /* "Innocent World" (the third piece of the music list) */
+        if (PortModMgr_Run()) { /* left for a test fight: a training battle is set up; from it the Training is next */
+            Adx_StopAll();
+            gPortDuelRole = 0;
+            gProgress->mode = 45;
+            result = 1;
+        } else {
+            Adx_StopAll();
+            gPortDuelRole = 0;
+            gProgress->mode = 4;
+            result = 0;
+        }
+        done = 1;
+    }
+#endif
     do {
         switch (gProgress->mode) {
         case 38:
             if (!bgm) {
                 bgm = 1;
-                Bgm_Play(DUEL_BGM);
-            }
 #ifdef PORT
-            if (DuelMenu_Choose()) {
+                s32 track = PortSongs_SelectorTrack(NULL, 0);
+                Bgm_Play(PORT_BGM_FILE(track));
 #else
-            if (DuelMenu_Run(1)) {
+                Bgm_Play(DUEL_BGM);
 #endif
+            }
+            {
+#ifdef PORT
+                s32 selection=DuelMenu_Choose(); /* (the new menus' duel menu when on; the disc's otherwise) */
+#else
+                s32 selection=DuelMenu_Run(1);
+#endif
+#ifdef PORT
+                if(selection>=2){
+                    extern s32 PortTagOffline_Run(s32,s32,s32);
+                    Adx_StopAll();bgm=0;
+                    if(PortTagOffline_Run(selection-1,38,0))done=1;
+                    break;
+                }
+#endif
+                if (selection) {
                 Adx_StopAll();
                 gProgress->mode = DUEL_PROG->battleType ? 40 : 39;
             } else {
@@ -234,10 +292,14 @@ s32 Duel_Main(void) {
                 gProgress->mode = 4;
                 result = 0;
                 done = 1;
+                }
             }
             break;
         case 39:
             if (CharSel_Run(2)) {
+#ifdef PORT
+                if (!Port_NetSession()) BtlAiMgr_ArmAdaptive();
+#endif
                 Adx_StopAll();
                 bgm = 0;
                 done = 1;
@@ -258,6 +320,9 @@ s32 Duel_Main(void) {
             break;
         case 40:
             if (TeamSel_Run(2)) {
+#ifdef PORT
+                if (!Port_NetSession()) BtlAiMgr_ArmAdaptive();
+#endif
                 Adx_StopAll();
                 bgm = 0;
                 done = 1;
