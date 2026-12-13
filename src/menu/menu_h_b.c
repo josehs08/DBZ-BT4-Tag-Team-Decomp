@@ -3,6 +3,8 @@
 #include "sys/pad.h"
 #include "sys/save.h"
 #ifdef PORT
+#include <stdio.h>
+#include <stdlib.h> /* (getenv returns a pointer: undeclared, it was an int and the model viewer probe crashed) */
 extern void Port_MenuPage(int screen); /* port/src/gs_marker.c: widescreen menus */
 extern void Port_MenuFill(int on);
 #endif
