@@ -233,12 +233,14 @@ void Nui_Foot(const char *line, const char *confirm, const char *back) {
     if (line != NULL) Nui_Text(line, x0 + 11.0f * PS_UNIT_X, y0 + 18.0f, 7.5f, x1 - x0 - 22.0f, 0, ink, 0x80);
     bx = x0 + 11.0f * PS_UNIT_X;
     if (confirm != NULL) {
+        Ps_Disc(bx + 5.0f, y0 + 33.0f, 6.5f, ink, ink); /* (the pad's light icons on a dark disc, or lost on the white) */
         Ps_Button(0, bx + 5.0f, y0 + 33.0f, 13.0f);
         Nui_Upper(upper, confirm, sizeof(upper));
         w = Nui_Text(upper, bx + 13.0f, y0 + 37.0f, 6.5f, 0.0f, 0, NUI_RED, 0x80);
         bx += w + 26.0f;
     }
     if (back != NULL) {
+        Ps_Disc(bx + 5.0f, y0 + 33.0f, 6.5f, ink, ink); /* (the pad's light icons on a dark disc, or lost on the white) */
         Ps_Button(2, bx + 5.0f, y0 + 33.0f, 13.0f);
         Nui_Upper(upper, back, sizeof(upper));
         Nui_Text(upper, bx + 13.0f, y0 + 37.0f, 6.5f, 0.0f, 0, NUI_RED, 0x80);
