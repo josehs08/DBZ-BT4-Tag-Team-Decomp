@@ -262,6 +262,7 @@ end
             'bundled_mods_r58_tag_hotfix2.h','bundled_modern_hud_hotfix3.h'))
         self.c(r'''
 #include <assert.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>

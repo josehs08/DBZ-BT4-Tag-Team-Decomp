@@ -31,7 +31,7 @@ static int same(const struct sockaddr_in *a,const struct sockaddr_in *b){return 
 static uint32_t get(const void *p,int i){uint32_t v;memcpy(&v,(const uint8_t*)p+4*i,4);return v;}
 static void put(void *p,int i,uint32_t v){memcpy((uint8_t*)p+4*i,&v,4);}
 static void NetIo_Send(const void *p,int n,const struct sockaddr_in *to){++sends;bytes=n;memcpy(saved,p,(size_t)n);dest=*to;}
-"""+(ROOT/'port/src/gs/net_lobby_route.inc').read_text(encoding='utf8')+r"""
+"""+next(line for line in (ROOT/'port/src/gs/net_lobby.h').read_text(encoding='utf8').splitlines() if 'T_L_ROUTE' in line)+"\n"+(ROOT/'port/src/gs/net_lobby_route.inc').read_text(encoding='utf8')+r"""
 int main(void){
  uint8_t p[ROUTE_HEADER+ROUTE_MAX+1]={0},body[8];struct sockaddr_in from;
  put(body,0,MAGIC);put(body,1,1);

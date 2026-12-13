@@ -7,6 +7,8 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 
 ROOT=Path(__file__).resolve().parents[3]
+import sys
+sys.path.insert(0,str(ROOT/'port/tools'))  # release_draft imports its sibling verify_staged_release
 spec=importlib.util.spec_from_file_location('release_draft',ROOT/'port/tools/release_draft.py')
 draft=importlib.util.module_from_spec(spec);spec.loader.exec_module(draft)
 
@@ -31,6 +33,7 @@ class ReleaseDraftTests(unittest.TestCase):
             calls.append((method,url))
             path=urlsplit(url).path
             if method=='GET' and path.endswith('/releases'):return [copy.deepcopy(state)]
+            if method=='GET' and '/git/ref/tags/' in path:return dict(object=dict(type='commit',sha='abc'))
             if method=='GET':return copy.deepcopy(state)
             if method=='PATCH':
                 self.assertNotIn('draft',data)
@@ -59,6 +62,7 @@ class ReleaseDraftTests(unittest.TestCase):
         def api(method,url,data=None,binary=False):
             calls.append(method)
             if '/releases?' in url:return [state]
+            if '/git/ref/tags/' in url:return dict(object=dict(type='commit',sha='abc'))
             return state
         with self.assertRaisesRegex(ValueError,'Unexpected assets'):
             draft.refresh('team/game',state['tag_name'],state['name'],'abc','notes',[],api)
