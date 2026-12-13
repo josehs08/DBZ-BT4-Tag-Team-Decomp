@@ -1,6 +1,22 @@
 # 0.1.40.0 R7
 
-TODO
+- This fork now includes the upstream BT4decomp 0.1.40.0 R4 6.0: Z Warriors (create your own fighters), new transformations for Goku (End), Jiren and Fused Zamasu, the emote wheel, L3 targeting in Tag Team, balance changes, 32-player tournaments with FT2/FT3 series, the redesigned online menu and Settings, the customizable Modern HUD and many fixes.
+- Online stays private, through this fork's own room service. The Friends Room is the first button of the online menu; Create Match and Join (by code) remain.
+- Quick Match, Ranked, Dios Tube, accounts, profile cards, voice chat, online Tag Team and the community Z Warriors workshop need the upstream servers and are not part of this fork. Local Tag Team and the Z Warriors editor work.
+- Everyone in the group needs this version.
+
+<!-- bt4-update:en
+- Includes the upstream R4 6.0: Z Warriors, new transformations, emote wheel, L3 targeting in Tag Team, balance changes and redesigned menus.
+- Online stays private: Friends Room, Create Match and Join by code. Everyone needs this version.
+-->
+<!-- bt4-update:es
+- Incluye la R4 6.0 del original: Z Warriors, transformaciones nuevas, rueda de emotes, objetivo con L3 en Tag Team, cambios de balance y menús nuevos.
+- El online sigue siendo privado: Sala de amigos, Crear partida y Unirse con código. Todos necesitan esta versión.
+-->
+<!-- bt4-update:pt
+- Inclui a R4 6.0 do original: Z Warriors, novas transformações, roda de emotes, alvo com L3 no Tag Team, ajustes de balanceamento e menus novos.
+- O online continua privado: Sala de amigos, Criar partida e Entrar com código. Todos precisam desta versão.
+-->
 
 # 0.1.39.5 R6
 
