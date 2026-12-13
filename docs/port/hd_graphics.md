@@ -108,7 +108,7 @@ python3 port/tools/chara_renders.py --ids 0-160 --box x0,y0,x1,y1
 
 Make one with `--keep` first to choose `--box` from its screenshot.
 `BT4_CHARA_RENDER=dx,dy,w,h` moves and sizes the box the render stands in
-(from the portrait's place, in the screen's 512 x 448 pixels; default 0,0,256,360).
+(from the portrait's place, in the screen's 512 x 448 pixels; default 0,0,256,290).
 
 ## Limits
 

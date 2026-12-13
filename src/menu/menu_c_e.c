@@ -876,11 +876,11 @@ static void CharSel_DrawRenders(void) {
         cy = 44;
         Flash_FindLabel(&gCharSel->flash[0], NULL, i ? "mc_single_chara_r" : "mc_single_chara_l", &ref);
         Flash_ClipGetPos(&gCharSel->flash[0], &ref, &cx, &cy);
-        /* the portrait's box: the disc's pictures are 256 x 360 and drawn as they are; BT4_CHARA_RENDER moves it */
+        /* the portrait's box (256 wide, its feet above the name bars, seen on the Mac); BT4_CHARA_RENDER moves it */
         bx = (f32)cx + (Port_CharaRenderTune(0) != -9999 ? (f32)Port_CharaRenderTune(0) : 0.0f);
         by = (f32)cy + (Port_CharaRenderTune(1) != -9999 ? (f32)Port_CharaRenderTune(1) : 0.0f);
         bw = Port_CharaRenderTune(2) > 0 ? (f32)Port_CharaRenderTune(2) : 256.0f;
-        bh = Port_CharaRenderTune(3) > 0 ? (f32)Port_CharaRenderTune(3) : 360.0f;
+        bh = Port_CharaRenderTune(3) > 0 ? (f32)Port_CharaRenderTune(3) : 290.0f; /* (above the name bars) */
         /* the picture as large as fits, its own shape kept (a GS pixel is 8/7 as wide as tall), feet on the
            box's bottom, centred across */
         pw = (f32)((u32)size >> 16);

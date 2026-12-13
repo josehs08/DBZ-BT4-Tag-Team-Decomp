@@ -563,7 +563,7 @@ int Port_MenuRenderSize(int n) {
    lists of the frames before (Smooth motion), so it is released a few frames later. A character without a file is
    remembered and not looked for again. */
 static struct {
-    int key;              /* chara << 5 | costume + 1 (0: empty slot) */
+    int key;              /* 1 << 20 | chara << 5 | costume + 1 (0: empty slot) */
     uint32_t size;        /* width << 16 | height */
     uint32_t *px;         /* the GS's pixels, waiting to be made a texture */
     GsTex tex;
@@ -601,7 +601,7 @@ int Port_CharaRender(int chara, int costume) {
         sBackend->texDestroy(sCharaOld[sCharaOldTail++ & 15].tex);
     }
     for (keyed = costume; keyed >= -1; keyed = keyed >= 0 ? -1 : -2) { /* the costume's own picture, then the plain one */
-        key = chara << 5 | (keyed + 1);
+        key = 1 << 20 | chara << 5 | (keyed + 1); /* (never 0, the empty slot, also for character 0) */
         for (slot = 0; slot < TBO_CHARA_SLOTS; slot++) {
             if (sChara[slot].key == key) {
                 sChara[slot].used = gGsFrame;
