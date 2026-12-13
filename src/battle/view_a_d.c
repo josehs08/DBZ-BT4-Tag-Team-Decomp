@@ -1,4 +1,8 @@
 #include "common.h"
+#ifdef BT4_TAG_TEAM_EXPANDED
+#include "battle/bt4_balance.h"
+#include "bt4_goku_costumes.h"
+#endif
 #include "port_variant.h"
 #include "battle/view_a.h"
 #include "battle/orbit_cam.h"
@@ -87,6 +91,7 @@ ChrView *gChrView = NULL;
  * Keep one allocation per model slot: a replacement is prepared while the old
  * object can still be drawn, and cancelling a load must release only its slot. */
 static void *sBt4ViewerMotion[CHRVIEW_SLOT_COUNT];
+static s32 sViewerBufferSize[CHRVIEW_SLOT_COUNT];
 #endif
 
 #define BTL_OBJ_FLAGS(obj) (*(u32 *)((obj) + 0xA40))
@@ -95,14 +100,56 @@ static s32 Bt4_Costumes(s32 chara) {
     ChrViewInfo *info = ChrView_GetCharaInfo(chara);
     return info != NULL ? *(u16 *)((u8 *)info + 0x28) : 0;
 }
+s32 Bt4_CostumeCount(s32 chara) { return Bt4_Costumes(chara); }
+s32 Bt4_RosterReady(void) {
+    return gCommonRes != NULL && gCommonRes->data[2] != NULL;
+}
+s32 Bt4_DiosTubeValidOutfit(s32 chara,s32 costume) {
+    return chara>=0 && chara<250 && costume>=0 && costume<Bt4_Costumes(chara) &&
+           !(chara>=161 && chara<=164);
+}
 s32 Bt4_ModelFile(s32 chara, s32 costume, s32 damaged) {
     s32 i, file = 0x1612;
+#ifdef PORT
+    if (costume == BT4_GOHAN_SAIYAMAN_SLOT && Port_GohanSaiyamanReady()) {
+        s32 form = Bt4Costume_GohanFormIndex(chara);
+        if (form >= 0) {
+            return 0x20000 + BT4_GOHAN_SAIYAMAN_PART_INDEX + form * 2 + (damaged != 0);
+        }
+        if (chara == BT4_GOHAN_GREAT_SAIYAMAN) costume = 0;
+    }
+#endif
+#ifdef BT4_TAG_TEAM_EXPANDED
+    /* Super Saiyan 1–3 already have all six outfits on disc, including their
+     * damaged textures, facial tracks and transformation lighting. */
+    if ((chara == BT4_GOKU_INSTINCT_SIGN || chara == BT4_GOKU_MASTERED_INSTINCT) &&
+        costume >= 0 && costume < BT4_GOKU_OUTFIT_COUNT &&
+        Bt4_ExtraFormsAllowed() && Port_GokuCostumesReady()) {
+        return BT4_GOKU_COSTUME_FILE_FIRST + costume * 4 +
+               (chara == BT4_GOKU_MASTERED_INSTINCT ? 2 : 0) + (damaged != 0);
+    }
+#endif
     for (i = 0; i < chara; i++) file += 2 * Bt4_Costumes(i);
     return file + costume + (damaged ? Bt4_Costumes(chara) : 0);
 }
 
 s32 Bt4_CharaFromModelFile(s32 id) {
     s32 c, base = 0x1612;
+#ifdef PORT
+    if (id >= 0x20000 + BT4_GOHAN_SAIYAMAN_PART_INDEX &&
+        id < 0x20000 + BT4_GOHAN_SAIYAMAN_PART_INDEX + BT4_GOHAN_SAIYAMAN_FILE_COUNT) {
+        return Bt4Costume_GohanFormAt((id - 0x20000 - BT4_GOHAN_SAIYAMAN_PART_INDEX) / 2);
+    }
+#endif
+#ifdef BT4_TAG_TEAM_EXPANDED
+    if (id >= BT4_GOKU_COSTUME_FILE_FIRST && id < BT4_GOKU_COSTUME_FILE_FIRST + BT4_GOKU_COSTUME_FILE_COUNT) {
+        static const s32 forms[] = {BT4_GOKU_END, BT4_GOKU_INSTINCT_SIGN, BT4_GOKU_MASTERED_INSTINCT};
+        s32 outfit = (id - BT4_GOKU_COSTUME_FILE_FIRST) / 4;
+        s32 source = outfit < 6 ? 0 : outfit < 10 ? 1 : 2;
+        s32 target = ((id - BT4_GOKU_COSTUME_FILE_FIRST) / 2) % 2;
+        return forms[target + (target >= source)];
+    }
+#endif
     for (c = 0; c < 250; c++) {
         s32 end = base + 2 * Bt4_Costumes(c);
         if (id >= base && id < end) return c;
@@ -113,6 +160,10 @@ s32 Bt4_CharaFromModelFile(s32 id) {
 /* File id of a character's model: costume n, or its damaged version. */
 s32 ChrView_GetModelFile(s32 chara, s32 costume, s32 damaged) {
 #ifdef PORT
+    if (costume >= 8) {
+        extern s32 Port_SkinFile(s32, s32, s32, s32);
+        return Port_SkinFile(chara, costume, 0, damaged != 0);
+    }
     if (gPortVariant != 0) {
         return Bt4_ModelFile(chara, costume, damaged != 0);
     }
@@ -168,6 +219,23 @@ ChrViewSlot *ChrView_GetCur(void) {
     return gChrView->cur;
 }
 
+#ifdef PORT
+void ChrView_AngleProbe(f32 yaw) {
+    OrbitCam_SetAngles(0.0f, yaw, 0.0f);
+}
+
+void ChrView_MouthProbe(s32 shape) {
+    extern void BtlObj_SetSubState(u8 *obj, s32 mode, s32 arg);
+    extern s32 BtlObj_GetSubState(u8 *obj);
+    ChrViewSlot *slot = ChrView_GetCur();
+    if (slot != NULL) {
+        u8 *obj = BtlObj_Get(slot->obj);
+        BtlObj_SetSubState(obj, 4 + shape, 0);
+        printf("mouth probe: shape index %d\n", BtlObj_GetSubState(obj));
+    }
+}
+#endif
+
 void ChrView_SetCur(ChrViewSlot *slot) {
     gChrView->cur = slot;
 }
@@ -186,15 +254,33 @@ void ChrView_SetupCamera(s32 chara) {
     ChrViewInfo *info = ChrView_GetCharaInfo(chara);
 
     if (info != NULL) {
+        f32 targetY = info->targetY;
+        f32 dist = info->dist;
+#ifdef PORT
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_NECK_TEST")) {
+            targetY -= 5.0f;
+            dist *= 0.46f;
+        }
+#endif
         OrbitCam_Reset();
         OrbitCam_SetFloorClamp(1);
-        OrbitCam_SetTarget(0.0f, info->targetY, 0.0f);
-        OrbitCam_SetAngles(0.0f, 3.14159265f, 0.0f);
-        OrbitCam_SetDist(info->dist);
+        OrbitCam_SetTarget(0.0f, targetY, 0.0f);
+#ifdef PORT
+        if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_VIEW_BACK")) {
+            OrbitCam_SetAngles(0.0f, 0.0f, 0.0f);
+        } else if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_MOUTH_TEST")) {
+            OrbitCam_SetTarget(0.0f, info->targetY + 0.48f, 0.0f);
+            OrbitCam_SetAngles(0.0f, 3.14159265f, 0.0f);
+        } else if (getenv("BT4_RENDER_TEST") && getenv("BT4_CHARREF_VIEW_SIDE")) {
+            OrbitCam_SetAngles(0.0f, 2.09439510f, 0.0f);
+        } else
+#endif
+            OrbitCam_SetAngles(0.0f, 3.14159265f, 0.0f);
+        OrbitCam_SetDist(dist);
         if (gChrView->zoom != 0) {
             OrbitCam_SetDistRange(PORT_V(3.0f, *(f32 *)((u8 *)info + 0x38)), 100.0f);
         } else {
-            OrbitCam_SetDistRange(info->dist, info->dist);
+            OrbitCam_SetDistRange(dist, dist);
         }
         OrbitCam_SetPitchLimit(0.78539816f);
     }
@@ -221,6 +307,26 @@ s32 ChrView_StepLoad(ChrViewJob *job) {
         if (job->slot == NULL) {
             return 1;
         }
+#ifdef PORT
+        if (file > 0) {
+            s32 index = job->slot - gChrView->slot;
+            s32 size = File_GetSize(file);
+
+            if (size > sViewerBufferSize[index]) {
+                void *buffer = Heap_Alloc(size, 0x40, 0, HEAP_ANY);
+
+                if (buffer == NULL) {
+                    ChrView_FreeSlot(job->slot);
+                    job->slot = NULL;
+                    ChrView_SetLoading(0);
+                    return 1;
+                }
+                Heap_Free(job->slot->file[0].buf);
+                job->slot->file[0].buf = buffer;
+                sViewerBufferSize[index] = size;
+            }
+        }
+#endif
         BtlRes_LoadSingle(0, &job->slot->file, file);
         job->state++;
         break;
@@ -231,7 +337,10 @@ s32 ChrView_StepLoad(ChrViewJob *job) {
         job->slot->obj = BtlObj_Create(3, &job->slot->file, 1);
         job->obj = BtlObj_Get(job->slot->obj);
 #ifdef PORT
-        if (gPortVariant != 0) {
+        extern s32 Port_ModPreviewIsWarrior(void);
+        extern s32 PortWarrior_IsBound(const void *obj);
+        if (gPortVariant != 0 && (*(void **)(job->obj + 0x754) == NULL ||
+            (!Port_ModPreviewIsWarrior() && !PortWarrior_IsBound(job->obj)))) {
             s32 index = job->slot - gChrView->slot;
             /* BT4 ELF 0x26BF0C: pose file 0xF3C + character, installed before
              * playing animation 7. File_LoadSync allocates the complete file;
@@ -402,6 +511,10 @@ s32 ChrView_IsVisible(void) {
 void ChrView_Init(void) {
     s32 i;
     ChrViewJob *job;
+    s32 modelCapacity = CHRVIEW_MODEL_SIZE;
+#ifdef BT4_TAG_TEAM_EXPANDED
+    if (gPortVariant != 0) modelCapacity = BT4_WARDROBE_MODEL_CAPACITY;
+#endif
 
     Battle_GetWork()->flags &= ~0x100;
     gChrView = Heap_Alloc(sizeof(ChrView), 0x20, 0, HEAP_ANY);
@@ -411,7 +524,10 @@ void ChrView_Init(void) {
 #endif
     gChrView->anim = 7;
     for (i = 0; i < CHRVIEW_SLOT_COUNT; i++) {
-        gChrView->slot[i].file[0].buf = Heap_Alloc(CHRVIEW_MODEL_SIZE, 0x40, 0, HEAP_ANY);
+        gChrView->slot[i].file[0].buf = Heap_Alloc(modelCapacity, 0x40, 0, HEAP_ANY);
+#ifdef PORT
+        sViewerBufferSize[i] = modelCapacity;
+#endif
         gChrView->slot[i].file[0].size = 0;
         gChrView->slot[i].file[0].id = -1;
         *(s32 *)gChrView->slot[i].file[0].buf = 0;
@@ -433,6 +549,61 @@ void ChrView_Init(void) {
     BtlScene_Init(8);
     Fade_Start(0, 1, 1.0f);
 }
+
+#ifdef PORT
+static s32 sChrViewPortReady;
+void ChrView_PortInitAsync(void) {
+    s32 i;
+
+    sChrViewPortReady = 0;
+    ChrViewJob *job;
+
+    Battle_GetWork()->flags &= ~0x100;
+    gChrView = Heap_Alloc(sizeof(ChrView), 0x20, 0, HEAP_ANY);
+    memset(gChrView, 0, sizeof(ChrView));
+    gChrView->anim = 7;
+    for (i = 0; i < CHRVIEW_SLOT_COUNT; i++) {
+        gChrView->slot[i].file[0].buf = Heap_Alloc(CHRVIEW_MODEL_SIZE, 0x40, 0, HEAP_ANY);
+        sViewerBufferSize[i] = CHRVIEW_MODEL_SIZE;
+        gChrView->slot[i].file[0].size = 0;
+        gChrView->slot[i].file[0].id = -1;
+        *(s32 *)gChrView->slot[i].file[0].buf = 0;
+        SList_PushFront(&gChrView->free, &gChrView->slot[i].node);
+    }
+    BtlObj_Init(0);
+    BtlObj_SetUnk44FC4(1.0f);
+    OrbitCam_Init();
+    Job_Clear();
+    job = &ChrView_Get()->job;
+    memset(job, 0, sizeof(ChrViewJob));
+    job->step = ChrView_StepLoadStage;
+    Job_Push((Job *)job);
+}
+
+/* 1 once the backdrop is in and the viewer is set up (it then does the rest of what ChrView_Init does after its
+   load); 0 while it is still being read. */
+s32 ChrView_PortInitDone(void) {
+    if (gChrView == NULL) {
+        return 0;
+    }
+    if (sChrViewPortReady) {
+        return 1;
+    }
+    if (Job_Run()) {
+        return 0;
+    }
+    {
+        StgModel_InitStage();
+        StgAmb_Term();
+        StgFx_Init();
+        Ot_Init();
+        BtlScene_Init(8);
+        sChrViewPortReady = 1;
+    }
+    return 1;
+}
+void ChrView_PortTermKeepMusic(void) { ChrView_Term(); }
+#endif
 
 /* Ends the viewer and frees everything ChrView_Init set up, the backdrop file included. */
 void ChrView_Term(void) {

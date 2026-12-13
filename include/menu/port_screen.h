@@ -6,10 +6,16 @@
  * the game does not have; which screen runs is gPortScreen, set before the mode is chosen. See docs/port/menus.md.
  */
 #define MPROG_MODE_PORT_SCREEN 80 /* (the game's modes end at 70) */
+#define PORT_TBO_NATIVE_TRAINING 5
+#define PORT_TBO_DIOS_REPLAY 6
+#define PORT_TBO_OPEN_TAG 4 /* open the dedicated Tag Team menu from the online hub */
 
 enum {
     PORT_SCREEN_NONE,
     PORT_SCREEN_TBO, /* Tenkaichi Budokai Online (menu/port_tbo.c) */
+    PORT_SCREEN_TAG,
+    PORT_SCREEN_TAG_OFFLINE,
+    PORT_SCREEN_TAG_ONLINE,
 };
 
 extern s32 gPortScreen; /* the screen the mode runs next (PORT_SCREEN_*) */
@@ -75,8 +81,8 @@ f32 Ps_ButtonW(s32 kind, f32 size);
 void Ps_Button(s32 kind, f32 cx, f32 cy, f32 size);
 void Ps_PromptsClear(void); /* once a frame, before the page sets its prompts */
 void Ps_Prompt(s32 kind, char *label);
-f32 Ps_PromptX(s32 k);
 void Ps_PromptsDraw(void);
+void Ps_PromptsDrawAt(f32 right);
 void Ps_Text(f32 x, f32 y, char *s, f32 scale, f32 width, s32 style);
 void Ps_Disc(f32 cx, f32 cy, f32 r, u32 mid, u32 edge);
 #endif

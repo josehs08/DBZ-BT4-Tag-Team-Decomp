@@ -1,3 +1,34 @@
+# R7: novedades del original para jugar entre amigos
+
+Esta rama trae la 0.1.40.0 R4 6.0 del original y la deja en modo privado (`BT4_PRIVATE_ONLINE` en
+`port/include/bt4_version.h`): el juego nunca se conecta a los servidores del original. Las salas siguen yendo por
+el Worker `bt4-salas` (no hace falta redesplegarlo) y las actualizaciones por las releases y la clave de este fork.
+
+## Comprobado en la nube (Linux)
+
+- Compila y enlaza (`BT3_CC=clang64`, `BT3_SKELETON=1`).
+- `port/tests/spectator`, `port/tests/mods`, `mac_package`, texturas, audio, paletas, Authenticode: pasan.
+- `node port/matchmaking/test.mjs` y `cloudflare/tests`: pasan.
+- `tools/review/tests`: fallan las mismas 13 pruebas que en la R4.7 del original, ninguna nueva.
+
+## Checklist en el Mac (sin probar todavía)
+
+- [ ] El menú online muestra: Sala de amigos, Crear partida, Unirse, Tag Team, Torneo, Perfil, Entrenamiento,
+      Reglas online. No aparece la pantalla de iniciar sesión ni el panel de la clasificación.
+- [ ] Sala de amigos: A entra y crea la sala; B y C entran sin código. Se juega un combate.
+- [ ] Crear partida y Unirse con código funcionan.
+- [ ] Torneo con 3 jugadores (crear desde el menú, con código).
+- [ ] Z Warriors: crear un luchador en el editor y usarlo en un combate local. Comprobar si se comparte en la sala.
+- [ ] Transformaciones nuevas (Goku Fin con poca vida, Jiren, Zamasu fusionado) y rueda de emotes (L1 quieto).
+- [ ] Menú de Ajustes nuevo (Escape) y F1 → UI → Personalizar HUD.
+- [ ] Tag Team local.
+
+## No incluido (necesita los servidores del original)
+
+Partida rápida, Ranked, Dios Tube, cuentas, tarjetas de perfil, chat de voz, Tag Team online y el Workshop
+comunitario de Z Warriors. Las apariencias de BT3 del editor vienen en un paquete de datos que el original reparte
+en su instalación base; este fork no lo publica.
+
 # Sala de amigos: despliegue y pruebas
 
 Nuevo botón "Sala de amigos" (primero del menú online). El primero que entra crea el lobby; los demás entran en él
