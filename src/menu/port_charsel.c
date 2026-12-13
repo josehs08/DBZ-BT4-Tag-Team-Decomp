@@ -39,6 +39,12 @@ static s32 sNsHasFace[CHARSEL_SIDES]; /* a portrait was loaded once: until the n
 static f32 sNsYaw = 3.14159265f;      /* the live model's turn (it turns slowly, the right stick turns it) */
 static f32 sNsZoom = 0.62f, sNsDy = 0.0f; /* its size against the full viewer's, and how far down (BT4_SEL3D) */
 
+/* The steps after the character: the item set (its plates, its items' window, an item's description) and the
+   costume. Drawn here too; the moves stay the game's own (the same buttons as its screen). */
+static s32 NuiSel_Preparing(s32 st) {
+    return st == CHARSEL_ST_ITEMSET || st == CHARSEL_ST_ITEMS || st == CHARSEL_ST_ITEMINFO || st == CHARSEL_ST_COLOR;
+}
+
 /* The screen is ours: the new menus are on and both sides are on the grid or its forms (or done). */
 s32 NuiSel_Active(void) {
     s32 i;
@@ -50,7 +56,7 @@ s32 NuiSel_Active(void) {
     }
     for (i = 0; i < CHARSEL_SIDES; i++) {
         s32 st = gCharSel->side[i]->state;
-        if (st != CHARSEL_ST_GRID && st != CHARSEL_ST_FORM && st != CHARSEL_ST_DONE) {
+        if (st != CHARSEL_ST_GRID && st != CHARSEL_ST_FORM && st != CHARSEL_ST_DONE && !NuiSel_Preparing(st)) {
             return 0;
         }
         if (gCharSel->side[i]->flags & CHARSEL_SIDE_CUSTOM) {
@@ -273,11 +279,107 @@ static s32 NuiSel_Pos(const s16 *list, s32 count, s32 idx) {
     return -1;
 }
 
+extern void *gSaveData;     /* the save (its item sets, CSSAVE) */
+extern void *gItemPanel[2]; /* menu_g.c: each side's item window; its first words are its texts (13, 14, 15) */
+
+/* In place of the grid while the side that is choosing prepares its fighter: the steps, the item sets with their
+   items, the costumes. */
+static void NuiSel_Prepare(s32 n, f32 gx0, f32 gy0, f32 gx1, f32 gy1) {
+    static const char *const stepW[3][3] = {{"1 FIGHTER", "2 ITEMS", "3 OUTFIT"}, {"1 LUCHADOR", "2 OBJETOS", "3 TRAJE"},
+                                            {"1 LUTADOR", "2 ITENS", "3 TRAJE"}};
+    static const char *const headW[3] = {"CUSTOMIZATION", "PERSONALIZACI\xC3\x93N", "PERSONALIZA\xC3\x87\xC3\x83O"};
+    static const char *const noneW[3] = {"NO ITEMS", "SIN OBJETOS", "SEM ITENS"};
+    static const char *const setW[3] = {"SET ", "SET ", "SET "};
+    static const char *const emptyW[3] = {"EMPTY", "VAC\xC3\x8DO", "VAZIO"};
+    static const char *const seeW[3] = {"SEE ITEMS", "VER OBJETOS", "VER ITENS"};
+    static const char *const suitW[3] = {"OUTFIT", "TRAJE", "TRAJE"};
+    CharSelSide *side = gCharSel->side[n];
+    s32 lang = Nui_Lang(), st = side->state, rows = gCharSel->customRows[n], i, j, k, costume, count;
+    s32 cell = side->col + side->row * MCHR_COLS, step = st == CHARSEL_ST_COLOR ? 2 : 1;
+    u32 ink = NUI_INK, white = Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), grey = Ps_Rgba(0x88, 0x88, 0x88, 0x80);
+    f32 x = gx0 + 12.0f, y, w = gx1 - gx0 - 24.0f, ph;
+    void *itemText = gItemPanel[n] != NULL ? ((void **)gItemPanel[n])[2] : NULL;
+    char line[96];
+
+    if (rows < 1 || rows > 4) rows = 4;
+    /* the steps */
+    for (i = 0; i < 3; i++) {
+        f32 bw = Nui_Shout(stepW[lang][i], -9999.0f, -9999.0f, 8.0f, 0.0f, 0, ink, 0) + 10.0f;
+        if (i == step) Ps_Rect(x + 2.5f * PS_UNIT_X, gy0 + 9.0f, x + bw + 2.5f * PS_UNIT_X, gy0 + 25.0f, NUI_RED, NUI_RED);
+        Nui_Box(x, gy0 + 6.5f, x + bw, gy0 + 22.5f, 1.5f, i < step ? grey : ink, i == step ? ink : white);
+        Nui_Shout(stepW[lang][i], x + 5.0f, gy0 + 19.0f, 8.0f, 0.0f, 0, i == step ? white : i < step ? grey : ink, 0x80);
+        x += bw + 6.0f;
+    }
+    x = gx0 + 12.0f;
+    Nui_Shout(headW[lang], x, gy0 + 48.0f, 14.0f, w, 0, ink, 0x80);
+
+    /* the item sets: none, then the saved ones (their items by name) */
+    ph = (gy1 - 46.0f - (gy0 + 58.0f) - (f32)(rows - 1) * 6.0f) / (f32)rows;
+    if (ph > 50.0f) ph = 50.0f;
+    y = gy0 + 58.0f;
+    for (i = 0; i < rows; i++) {
+        s32 on = side->customPlate == i;
+        f32 e = on ? 2.5f : 1.5f, ix;
+        if (on) Ps_Rect(x + 3.0f * PS_UNIT_X, y + 3.0f, x + w + 3.0f * PS_UNIT_X, y + ph + 3.0f, ink, ink);
+        Nui_Box(x, y, x + w, y + ph, e, on ? NUI_RED : ink, on ? NUI_PAPER : white);
+        if (i == 0) {
+            Nui_Shout(noneW[lang], x + 7.0f, y + 15.0f, 9.0f, w - 14.0f, 0, ink, 0x80);
+        } else {
+            char name[16];
+            k = 0;
+            for (j = 0; setW[lang][j]; j++) name[k++] = setW[lang][j];
+            name[k++] = (char)('0' + i);
+            name[k] = 0;
+            Nui_Shout(name, x + 7.0f, y + 15.0f, 9.0f, w * 0.5f, 0, ink, 0x80);
+            if (on && st == CHARSEL_ST_ITEMSET) {
+                Nui_Text(seeW[lang], x + w - 7.0f, y + 14.0f, 5.5f, w * 0.45f, 2, NUI_RED, 0x80);
+            }
+            /* its items: chips with their names, as many as fit */
+            ix = x + 7.0f;
+            if (cell >= 0 && cell < 97 && gCharSel->cells[n][cell].id != MCHR_RANDOM) {
+                CharSelItems *set = &CSSAVE->custom[cell].set[i - 1];
+                s32 shown = 0;
+                for (j = 0; j < 8; j++) {
+                    f32 cw;
+                    if (set->id[j] == 0) continue;
+                    NuiSel_Line(line, sizeof(line), itemText, set->id[j] - 1);
+                    if (!line[0]) continue;
+                    cw = Nui_Text(line, -9999.0f, -9999.0f, 5.0f, 0.0f, 0, ink, 0) + 8.0f;
+                    if (ix + cw > x + w - 7.0f) { Nui_Text("+", ix + 2.0f, y + ph - 6.0f, 5.0f, 0.0f, 0, ink, 0x80); break; }
+                    if (on) Ps_Rect(ix, y + ph - 16.0f, ix + cw, y + ph - 4.0f, ink, ink);
+                    else Nui_Box(ix, y + ph - 16.0f, ix + cw, y + ph - 4.0f, 1.0f, ink, white);
+                    Nui_Text(line, ix + 4.0f, y + ph - 6.5f, 5.0f, 0.0f, 0, on ? white : ink, 0x80);
+                    ix += cw + 3.0f;
+                    shown++;
+                }
+                if (shown == 0) Nui_Text(emptyW[lang], ix, y + ph - 6.5f, 5.0f, 0.0f, 0, grey, 0x80);
+            }
+        }
+        y += ph + 6.0f;
+    }
+
+    /* the costumes, under a rule */
+    Ps_Rect(x, gy1 - 38.0f, x + w, gy1 - 36.5f, ink, ink);
+    if (NuiSel_ModelOf(n, &costume, &count) >= 0 && count > 0) {
+        f32 bx = x + Nui_Shout(suitW[lang], x, gy1 - 14.0f, 12.0f, 0.0f, 0, ink, 0x80) + 10.0f, bw = 18.0f * PS_UNIT_X;
+        for (i = 0; i < count && i < 9; i++) {
+            s32 on = i == costume;
+            char num[2];
+            num[0] = (char)('1' + i); num[1] = 0;
+            if (bx + bw > x + w) break;
+            if (on) Ps_Rect(bx + 2.5f * PS_UNIT_X, gy1 - 27.5f, bx + bw + 2.5f * PS_UNIT_X, gy1 - 7.5f, NUI_RED, NUI_RED);
+            Nui_Box(bx, gy1 - 30.0f, bx + bw, gy1 - 10.0f, on || st == CHARSEL_ST_COLOR ? 2.0f : 1.5f, ink, on ? ink : white);
+            Nui_Shout(num, bx + bw * 0.5f, gy1 - 14.0f, 10.0f, 0.0f, 1, on ? white : ink, 0x80);
+            bx += bw + 5.0f;
+        }
+    }
+}
+
 void NuiSel_Draw(void) {
     static const char *const title[3] = {"CHOOSE YOUR FIGHTER", "ELIGE A TU LUCHADOR", "ESCOLHA SEU LUTADOR"};
     static const char *const forms[3] = {"FORMS", "FORMAS", "FORMAS"};
     static const char *const words[3][3] = {{"CHOOSE", "BACK", "fighters"}, {"ELEGIR", "VOLVER", "luchadores"}, {"ESCOLHER", "VOLTAR", "lutadores"}};
-    s32 lang = Nui_Lang(), count, cols, i, n, fs, real = 0;
+    s32 lang = Nui_Lang(), count, cols, i, n, fs, real = 0, prep;
     s16 list[MCHR_CELL_MAX];
     f32 L, R, pw, gx0, gx1, gy0 = 46.0f, gy1 = 352.0f, cw, ch, gap = 2.0f, pad = 7.0f, x, y, t, top;
     u32 ink = NUI_INK, white = Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80);
@@ -317,6 +419,11 @@ void NuiSel_Draw(void) {
         gx1 = R - 14.0f - pw1 - 8.0f;
     }
     Nui_Box(gx0, gy0, gx1, gy1, 3.0f, ink, white);
+    prep = NuiSel_Preparing(gCharSel->side[fs]->state);
+    if (prep) {
+        NuiSel_Prepare(fs, gx0, gy0, gx1, gy1);
+        goto vs;
+    }
     count = NuiSel_List(0, list);
     NuiSel_Layout(gx0 + pad * PS_UNIT_X, gy0 + pad, gx1 - pad * PS_UNIT_X, gy1 - pad, count, NuiSel_NetCols(count), &cols, &cw, &ch);
     /* (the rows in the middle of the box, top to bottom) */
@@ -353,6 +460,7 @@ void NuiSel_Draw(void) {
         }
     }
 
+vs:
     /* VS between the panels, under the grid */
     Ps_Disc(256.0f, gy1 + 4.0f, 19.0f, ink, ink);
     Ps_Disc(256.0f, gy1 + 4.0f, 16.0f, NUI_RED, NUI_RED);
@@ -364,7 +472,7 @@ void NuiSel_Draw(void) {
         s32 idx = side->col + side->row * MCHR_COLS;
         MChrCell *cell = idx >= 0 && idx < MCHR_CELL_MAX ? &gCharSel->cells[fs][idx] : NULL;
         f32 fx = L + 14.0f, fy0 = 381.0f, fy1 = 403.0f;
-        if (cell != NULL && cell->formCount > 0) {
+        if (!prep && cell != NULL && cell->formCount > 0) {
             fx += Nui_Text(forms[lang], fx, fy1 - 6.0f, 6.5f, 0.0f, 0, ink, 0x80) + 6.0f;
             for (i = 0; i < cell->formCount && i < 7; i++) {
                 s32 on = side->state == CHARSEL_ST_FORM && side->form == i;
@@ -384,7 +492,7 @@ void NuiSel_Draw(void) {
 
     /* the foot: how many, and the prompts */
     Ps_Rect(L + 14.0f, 412.0f, R - 14.0f, 413.5f, ink, ink);
-    {
+    if (!prep) { /* (no count while preparing) */
         char num[48];
         s32 k = 0, v = real, d[4], nd = 0;
         do { d[nd++] = v % 10; v /= 10; } while (v > 0 && nd < 4);
