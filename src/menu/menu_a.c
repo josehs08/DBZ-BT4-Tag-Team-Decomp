@@ -858,39 +858,39 @@ s32 MainMenu_NativeEnabled(void) {
 }
 
 /* Names and lines by item (0..10, then Tenkaichi Budokai Online), in English, Spanish and Portuguese. */
-static const char *const sNmName[3][12] = {
-    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duel", "Dragon Net Battle", "Evolution Z",
-     "Ultimate Training", "Data Center", "Character Reference", "Options", "Shenron", "Tenkaichi Budokai Online"},
-    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Dragon Net Battle", "Evolution Z",
-     "Entrenamiento definitivo", "Centro de datos", "Referencia de personajes", "Opciones", "Shenlong", "Tenkaichi Budokai Online"},
-    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Dragon Net Battle", "Evolution Z",
-     "Treinamento definitivo", "Central de dados", "Refer\xC3\xAAncia de personagens", "Op\xC3\xA7\xC3\xB5" "es", "Shenlong", "Tenkaichi Budokai Online"},
+static const char *const sNmName[3][13] = {
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duel", "Tag Team", "Evolution Z",
+     "Ultimate Training", "Data Center", "Character Reference", "Options", "Shenron", "Tenkaichi Budokai Online", "Z Warriors"},
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Tag Team", "Evolution Z",
+     "Entrenamiento definitivo", "Centro de datos", "Referencia de personajes", "Opciones", "Shenlong", "Tenkaichi Budokai Online", "Z Warriors"},
+    {"Dragon History", "Ultimate Battle", "Dragon World Tour", "Duelo", "Tag Team", "Evolution Z",
+     "Treinamento definitivo", "Central de dados", "Refer\xC3\xAAncia de personagens", "Op\xC3\xA7\xC3\xB5" "es", "Shenlong", "Tenkaichi Budokai Online", "Z Warriors"},
 };
-static const char *const sNmLine[3][12] = {
+static const char *const sNmLine[3][13] = {
     {"Relive the story of Dragon Ball, battle by battle.", "Missions, sim battles and survival challenges.",
-     "Win the tournaments and climb the ranks.", "Free battles against the CPU or a friend.", "Online battles.",
+     "Win the tournaments and climb the ranks.", "Free battles against the CPU or a friend.", "Team battles, switching fighters mid-fight.",
      "Customise your fighters with Z items.", "Learn the controls and master every technique.",
      "Records, music and everything you have collected.", "Each fighter's story and profile.",
-     "Game settings and saving.", "Make a wish to the eternal dragon.", "Online rooms, quick matches, tag teams and tournaments."},
+     "Game settings and saving.", "Make a wish to the eternal dragon.", "Online rooms, quick matches, tag teams and tournaments.", "Create your own fighters."},
     {"Revive la historia de Dragon Ball combate a combate.", "Misiones, combates simulados y desaf\xC3\xADos de supervivencia.",
-     "Gana los torneos y sube de nivel.", "Combates libres contra la CPU o un amigo.", "Combates en l\xC3\xADnea.",
+     "Gana los torneos y sube de nivel.", "Combates libres contra la CPU o un amigo.", "Combates por equipos, cambiando de luchador en pleno combate.",
      "Personaliza a tus luchadores con objetos Z.", "Aprende los controles y domina cada t\xC3\xA9" "cnica.",
      "R\xC3\xA9" "cords, m\xC3\xBAsica y todo lo que has conseguido.", "La historia y el perfil de cada luchador.",
-     "Ajustes del juego y guardado.", "P\xC3\xAD" "dele un deseo al drag\xC3\xB3n eterno.", "Salas en l\xC3\xADnea, partidas r\xC3\xA1pidas, equipos y torneos."},
+     "Ajustes del juego y guardado.", "P\xC3\xAD" "dele un deseo al drag\xC3\xB3n eterno.", "Salas en l\xC3\xADnea, partidas r\xC3\xA1pidas, equipos y torneos.", "Crea tus propios luchadores."},
     {"Reviva a hist\xC3\xB3ria de Dragon Ball luta a luta.", "Miss\xC3\xB5" "es, lutas simuladas e desafios de sobreviv\xC3\xAAncia.",
-     "Ven\xC3\xA7" "a os torneios e suba de n\xC3\xADvel.", "Lutas livres contra a CPU ou um amigo.", "Lutas online.",
+     "Ven\xC3\xA7" "a os torneios e suba de n\xC3\xADvel.", "Lutas livres contra a CPU ou um amigo.", "Lutas em equipe, trocando de lutador no meio da luta.",
      "Personalize seus lutadores com itens Z.", "Aprenda os controles e domine cada t\xC3\xA9" "cnica.",
      "Recordes, m\xC3\xBAsicas e tudo o que voc\xC3\xAA conquistou.", "A hist\xC3\xB3ria e o perfil de cada lutador.",
-     "Configura\xC3\xA7\xC3\xB5" "es do jogo e salvamento.", "Fa\xC3\xA7" "a um pedido ao drag\xC3\xA3o eterno.", "Salas online, partidas r\xC3\xA1pidas, equipes e torneios."},
+     "Configura\xC3\xA7\xC3\xB5" "es do jogo e salvamento.", "Fa\xC3\xA7" "a um pedido ao drag\xC3\xA3o eterno.", "Salas online, partidas r\xC3\xA1pidas, equipes e torneios.", "Crie seus pr\xC3\xB3prios lutadores."},
 };
-static const char *const sNmShout[3][12] = { /* the caption of the panel, by item */
+static const char *const sNmShout[3][13] = { /* the caption of the panel, by item */
     {"KAMEHAMEHA!", "TO THE LIMIT!", "TOURNAMENT!", "FIGHT!", "ONLINE!", "POWER UP!", "TRAINING!", "RECORDS!",
-     "PROFILES!", "SETTINGS", "ARISE, SHENRON!", "ONLINE!"},
+     "PROFILES!", "SETTINGS", "ARISE, SHENRON!", "ONLINE!", "CREATE!"},
     {"\xC2\xA1KAMEHAMEHA!", "\xC2\xA1" "AL L\xC3\x8DMITE!", "\xC2\xA1" "AL TORNEO!", "\xC2\xA1" "A PELEAR!", "\xC2\xA1" "EN L\xC3\x8DNEA!",
      "\xC2\xA1M\xC3\x81S FUERTE!", "\xC2\xA1" "A ENTRENAR!", "\xC2\xA1R\xC3\x89" "CORDS!", "\xC2\xA1PERFILES!", "AJUSTES",
-     "\xC2\xA1SAL, SHENLONG!", "\xC2\xA1" "EN L\xC3\x8DNEA!"},
+     "\xC2\xA1SAL, SHENLONG!", "\xC2\xA1" "EN L\xC3\x8DNEA!", "\xC2\xA1" "A CREAR!"},
     {"KAMEHAMEHA!", "AO LIMITE!", "AO TORNEIO!", "LUTEM!", "ONLINE!", "MAIS FORTE!", "TREINAR!", "RECORDES!",
-     "PERFIS!", "AJUSTES", "APARE\xC3\x87" "A, SHENLONG!", "ONLINE!"},
+     "PERFIS!", "AJUSTES", "APARE\xC3\x87" "A, SHENLONG!", "ONLINE!", "CRIAR!"},
 };
 static const char *const sNmWords[3][3] = { /* the title, confirm, back */
     {"Main Menu", "Enter", "Back"},
@@ -904,6 +904,14 @@ static s32 MainMenu_NativeMode(s32 item) {
     if (item == MAINMENU_TBO) {
         gPortScreen = PORT_SCREEN_TBO;
         return MPROG_MODE_PORT_SCREEN;
+    }
+    if (item == MAINMENU_TAG) { /* (as MainMenu_Input: the R4 base's Tag Team screen) */
+        gPortScreen = PORT_SCREEN_TAG;
+        return MPROG_MODE_PORT_SCREEN;
+    }
+    if (item == MAINMENU_ZW) { /* (as MainMenu_Input: Duel's Z Warriors screen, then back) */
+        gPortDuelRole = 3;
+        return 38;
     }
     return item >= 0 && item < 11 ? modes[item] : 0;
 }
@@ -921,17 +929,16 @@ static s32 MainMenu_NativeRun(void) {
     const char *labels[MAINMENU_ITEM_MAX + 1];
 
     for (i = 0; i < MAINMENU_ITEM_MAX; i++) { /* (as MainMenu_Init) */
-        if (i == 4 || i == MAINMENU_TBO) continue;
+        if (i == MAINMENU_TBO) continue;
         if (i == 10 && (gSaveData->unlockFlags & 0x7F) != 0x7F) continue;
         items[count++] = i;
-        if (i == 3) items[count++] = MAINMENU_TBO;
+        if (i == MAINMENU_TAG) items[count++] = MAINMENU_TBO;
     }
-    if (gProgress->mainMenuItem == 4) gProgress->mainMenuItem = MAINMENU_TBO;
     for (i = 0; i < count; i++) {
         if (items[i] == gProgress->mainMenuItem) cur = i;
     }
     selY = Nui_SelStart(cur);
-    for (i = 0; i < count; i++) labels[i] = sNmName[lang][items[i] == MAINMENU_TBO ? 11 : items[i]];
+    for (i = 0; i < count; i++) labels[i] = sNmName[lang][items[i]];
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         extern int Port_LobbyWantsScreen(void);
