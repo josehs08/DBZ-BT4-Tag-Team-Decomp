@@ -17,6 +17,7 @@
  */
 #include <pthread.h>
 #include <SDL3/SDL.h>
+#include "bt4_replay_video.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -1192,6 +1193,150 @@ static void hud_geometry_audit(void) {
     for(k=0;k<2;++k)if(count[k])fprintf(log,"%u,%llu,%u,%u,%u,%.5f,%.5f,%.5f,%.5f,%016llx\n",present,(unsigned long long)gDrawStartNs,gGsFrame,k,count[k],box[k][0],box[k][1],box[k][2],box[k][3],(unsigned long long)signature[k]);
 }
 
+static SDL_AtomicInt sZwEscapeMode, sZwEscape;
+
+void Port_EscQuit(int enabled) {
+    SDL_SetAtomicInt(&sZwEscape, 0);
+    SDL_SetAtomicInt(&sZwEscapeMode, !enabled);
+}
+
+int Port_EscTake(void) { return SDL_SetAtomicInt(&sZwEscape, 0); }
+
+int Port_EscRoute(void) {
+    if (!SDL_GetAtomicInt(&sZwEscapeMode)) return 0;
+    SDL_SetAtomicInt(&sZwEscape,1);
+    return 1;
+}
+static int sAxisKey; /* (X, Y or Z pressed: Z Warriors' pose maker keeps its turns to that axis, 1..3; again: none) */
+
+int Port_AxisKey(void) {
+    return sAxisKey;
+}
+
+void Port_AxisKeySet(int k) {
+    sAxisKey = k;
+}
+
+/* F12 a screenshot, F10 a recording with the game's sound (gs_capture.cpp). */
+extern int GsCapture_Key(const SDL_Event *ev);
+extern int GsPhoto_Encode(SDL_GPUDevice *, SDL_GPUCommandBuffer *, const SDL_GPUBlitInfo *, Uint32, Uint32, SDL_GPUTextureFormat);
+extern void GsPhoto_Submitted(SDL_GPUFence *);
+extern void GsPhoto_Poll(SDL_GPUDevice *);
+static int sPhotoFrame;
+
+enum { PHOTO_OUTSIDE_BATTLE, PHOTO_HUD_VISIBLE, PHOTO_HUD_HIDDEN };
+static int sPhotoHudState;
+static int sPhotoFly, sPhotoKeys, sPhotoSpeed = 3;
+static const SDL_Scancode kPhotoKeys[] = {
+    SDL_SCANCODE_KP_4, SDL_SCANCODE_KP_6, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_8,
+    SDL_SCANCODE_KP_1, SDL_SCANCODE_KP_3, SDL_SCANCODE_KP_7, SDL_SCANCODE_KP_9,
+    SDL_SCANCODE_KP_5, SDL_SCANCODE_KP_0
+};
+
+void Port_PhotoBattleSet(int active) {
+    __atomic_store_n(&sPhotoHudState, active ? PHOTO_HUD_VISIBLE : PHOTO_OUTSIDE_BATTLE, __ATOMIC_RELAXED);
+    __atomic_store_n(&sPhotoFly, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&sPhotoKeys, 0, __ATOMIC_RELAXED);
+}
+
+int Port_PhotoHudHidden(void) {
+    return __atomic_load_n(&sPhotoHudState, __ATOMIC_RELAXED) == PHOTO_HUD_HIDDEN;
+}
+
+int Port_PhotoFly(void) {
+    return __atomic_load_n(&sPhotoFly, __ATOMIC_RELAXED);
+}
+
+int Port_PhotoKeys(void) {
+    return __atomic_load_n(&sPhotoKeys, __ATOMIC_RELAXED);
+}
+
+int Port_PhotoSpeed(void) {
+    return __atomic_load_n(&sPhotoSpeed, __ATOMIC_RELAXED);
+}
+
+static int photo_event(const SDL_Event *ev) {
+    const SDL_Scancode key = ev->key.scancode;
+    const int down = ev->type == SDL_EVENT_KEY_DOWN;
+    extern int Port_NetActive(void), Port_NetSession(void), Port_TagNetwork(void);
+    int state = __atomic_load_n(&sPhotoHudState, __ATOMIC_RELAXED);
+    if (state == PHOTO_OUTSIDE_BATTLE || Port_NetActive() || Port_NetSession() || Port_TagNetwork()) return 0;
+    if (down && !ev->key.repeat && key == SDL_SCANCODE_F8) {
+        const int next = state == PHOTO_HUD_VISIBLE ? PHOTO_HUD_HIDDEN : PHOTO_HUD_VISIBLE;
+        return __atomic_compare_exchange_n(&sPhotoHudState, &state, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+    }
+    if (down && !ev->key.repeat && key == SDL_SCANCODE_F7 && !Port_NetActive()) {
+        __atomic_store_n(&sPhotoKeys, 0, __ATOMIC_RELAXED);
+        __atomic_xor_fetch(&sPhotoFly, 1, __ATOMIC_RELAXED);
+        return 1;
+    }
+    if (!Port_PhotoFly()) return 0;
+    if (key == SDL_SCANCODE_KP_MULTIPLY || key == SDL_SCANCODE_KP_DIVIDE) {
+        if (down) {
+            const int step = Port_PhotoSpeed() + (key == SDL_SCANCODE_KP_MULTIPLY ? 1 : -1);
+            __atomic_store_n(&sPhotoSpeed, SDL_clamp(step, 0, 7), __ATOMIC_RELAXED);
+        }
+        return 1;
+    }
+    for (unsigned i = 0; i < SDL_arraysize(kPhotoKeys); ++i) {
+        if (key != kPhotoKeys[i]) continue;
+        if (down) __atomic_or_fetch(&sPhotoKeys, 1 << i, __ATOMIC_RELAXED);
+        else __atomic_and_fetch(&sPhotoKeys, ~(1 << i), __ATOMIC_RELAXED);
+        return 1;
+    }
+    return 0;
+}
+
+#include "../../include/bt4_dios_tube.h"
+
+static void dios_capture_gpu(int target){
+    static SDL_GPUTexture *small;
+    static SDL_GPUTransferBuffer *transfer;
+    static SDL_GPUFence *ready;
+    static Uint64 last;
+    static unsigned pendingEpoch;
+    if(ready){
+        if(!SDL_QueryGPUFence(sDev,ready))return;
+        SDL_ReleaseGPUFence(sDev,ready);ready=NULL;
+        const unsigned char *pixels=SDL_MapGPUTransferBuffer(sDev,transfer,false);
+        if(pixels){
+            Port_DiosCaptureFrame(pendingEpoch,pixels);
+            SDL_UnmapGPUTransferBuffer(sDev,transfer);
+        }
+    }
+    const unsigned epoch=Port_DiosCaptureEpoch();
+    const Uint64 now=SDL_GetTicks();
+    if(!epoch||target<0||!sTgCol[target]||now-last<1000/BT4_DIOS_GIF_FPS)return;
+    last=now;
+    if(!small){
+        SDL_GPUTextureCreateInfo info={0};
+        info.type=SDL_GPU_TEXTURETYPE_2D;info.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        info.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width=BT4_DIOS_GIF_W;info.height=BT4_DIOS_GIF_H;info.layer_count_or_depth=1;info.num_levels=1;
+        small=SDL_CreateGPUTexture(sDev,&info);
+    }
+    if(!transfer){
+        SDL_GPUTransferBufferCreateInfo info={0};
+        info.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;info.size=BT4_DIOS_GIF_W*BT4_DIOS_GIF_H*4;
+        transfer=SDL_CreateGPUTransferBuffer(sDev,&info);
+    }
+    if(!small||!transfer)return;
+    SDL_GPUCommandBuffer *cmd=SDL_AcquireGPUCommandBuffer(sDev);
+    if(!cmd)return;
+    SDL_GPUBlitInfo blit={0};
+    blit.source.texture=sTgCol[target];blit.source.w=512*SCALE;blit.source.h=448*SCALE;
+    blit.destination.texture=small;blit.destination.w=BT4_DIOS_GIF_W;blit.destination.h=BT4_DIOS_GIF_H;
+    blit.load_op=SDL_GPU_LOADOP_DONT_CARE;blit.filter=SDL_GPU_FILTER_LINEAR;
+    SDL_BlitGPUTexture(cmd,&blit);
+    SDL_GPUCopyPass *copy=SDL_BeginGPUCopyPass(cmd);
+    if(!copy){SDL_CancelGPUCommandBuffer(cmd);return;}
+    SDL_GPUTextureRegion source={0};source.texture=small;source.w=BT4_DIOS_GIF_W;source.h=BT4_DIOS_GIF_H;source.d=1;
+    SDL_GPUTextureTransferInfo dest={0};dest.transfer_buffer=transfer;
+    SDL_DownloadFromGPUTexture(copy,&source,&dest);
+    SDL_EndGPUCopyPass(copy);
+    pendingEpoch=epoch;ready=SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+}
+
 static void vk_frame_end(void) {
     hud_geometry_audit();
     fx_frame();
@@ -1241,7 +1386,12 @@ static void vk_frame_end(void) {
         if (Ui_Event(&ev)) { /* the settings window is open and used it (Esc closes it) */
             continue;
         }
+        if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && photo_event(&ev)) continue;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) {
+            if (SDL_GetAtomicInt(&sZwEscapeMode)) {
+                if (!ev.key.repeat) SDL_SetAtomicInt(&sZwEscape, 1);
+                continue;
+            }
             if (!ev.key.repeat && !Ui_QuitAsk()) { exit(0); } /* (asks first) */
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && ev.key.key == SDLK_F9) { /* in-between pictures on / off */
@@ -1252,7 +1402,7 @@ static void vk_frame_end(void) {
             if (gsInterp > 0) { was = gsInterp; gsInterp = 0; } else { gsInterp = was; }
             Port_SettingSave("interp", gsInterp);
             Port_SettingsWrite();
-            fprintf(stderr, "bt3: smooth motion %s\n", gsInterp == 0 ? "off" : gsInterp == 1 ? "60" : gsInterp == 2 ? "120" : "240");
+            fprintf(stderr, "bt3: smooth motion %s\n", gsInterp == 0 ? "off" : gsInterp == 1 ? "60" : gsInterp == 2 ? "120" : gsInterp == 3 ? "240" : "unlimited");
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && ev.key.key == SDLK_F11) {
             GsDraw_FullscreenToggle();
@@ -1967,6 +2117,8 @@ static void vk_frame_end(void) {
         gUiPresentW = (int)bl.destination.w;
         gUiPresentH = (int)bl.destination.h;
         Ui_Draw(cmd, swap);
+        sPhotoFrame = GsPhoto_Encode(sDev, cmd, &bl, sw, sh, SDL_GetGPUSwapchainTextureFormat(sDev, sWindow)); /* (Z Warriors'
+                                                                     photo, if asked: a frame the recording does not take) */
         {   /* BT3_UI_SHOT=<frame>:<file.ppm>: the window's picture with the settings window on it, for checking
                 the settings window without a person or a screen capture (drawn a second time into a texture) */
             static int frame = -1;
@@ -1986,7 +2138,9 @@ static void vk_frame_end(void) {
                     file=tagShotFile;frame=1;gPortTagUiCaptureRequest=0;
                 }
             }
-            if (frame > 0 && gGsFrame >= (unsigned)frame) {
+            const int video = Port_ReplayVideoDue();
+            const int shot = frame > 0 && gGsFrame >= (unsigned)frame;
+            if ((video || shot) && sw && sh) {
                 SDL_GPUTextureCreateInfo ci;
                 SDL_GPUTransferBufferCreateInfo ti;
                 SDL_GPUTransferBuffer *tb;
@@ -2002,7 +2156,7 @@ static void vk_frame_end(void) {
                 FILE *fp;
                 Uint32 x, y;
 
-                frame = 0;
+                if (shot) frame = 0;
                 SDL_zero(ci);
                 ci.type = SDL_GPU_TEXTURETYPE_2D;
                 ci.format = fmt;
@@ -2012,7 +2166,9 @@ static void vk_frame_end(void) {
                 ci.layer_count_or_depth = 1;
                 ci.num_levels = 1;
                 tex = SDL_CreateGPUTexture(sDev, &ci);
+                if (!tex) goto replay_capture_done;
                 c2 = SDL_AcquireGPUCommandBuffer(sDev);
+                if (!c2) { SDL_ReleaseGPUTexture(sDev, tex); goto replay_capture_done; }
                 bl.destination.texture = tex;
                 SDL_BlitGPUTexture(c2, &bl);
                 Ui_DrawAgain(c2, tex);
@@ -2020,6 +2176,7 @@ static void vk_frame_end(void) {
                 ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
                 ti.size = sw * sh * 4;
                 tb = SDL_CreateGPUTransferBuffer(sDev, &ti);
+                if (!tb) { SDL_CancelGPUCommandBuffer(c2); SDL_ReleaseGPUTexture(sDev, tex); goto replay_capture_done; }
                 SDL_zero(src);
                 src.texture = tex;
                 src.w = sw;
@@ -2031,10 +2188,12 @@ static void vk_frame_end(void) {
                 SDL_DownloadFromGPUTexture(cp, &src, &dst);
                 SDL_EndGPUCopyPass(cp);
                 fence = SDL_SubmitGPUCommandBufferAndAcquireFence(c2);
+                if (!fence) { SDL_ReleaseGPUTransferBuffer(sDev, tb); SDL_ReleaseGPUTexture(sDev, tex); goto replay_capture_done; }
                 SDL_WaitForGPUFences(sDev, true, &fence, 1);
                 SDL_ReleaseGPUFence(sDev, fence);
                 px = SDL_MapGPUTransferBuffer(sDev, tb, false);
-                fp = fopen(file, "wb");
+                if (video && px) Port_ReplayVideoFrame(px, sw, sh, sw*4, bgr, 0);
+                fp = shot ? fopen(file, "wb") : NULL;
                 if (fp != NULL && px != NULL) {
                     fprintf(fp, "P6\n%u %u\n255\n", sw, sh);
                     for (y = 0; y < sh; y++) {
@@ -2046,14 +2205,20 @@ static void vk_frame_end(void) {
                     }
                     fclose(fp);
                 }
-                SDL_UnmapGPUTransferBuffer(sDev, tb);
+                if (px) SDL_UnmapGPUTransferBuffer(sDev, tb);
                 SDL_ReleaseGPUTransferBuffer(sDev, tb);
                 SDL_ReleaseGPUTexture(sDev, tex);
             }
+replay_capture_done:;
         }
     }
     sEndT[4] = gpu_now();
-    if (getenv("BT3_LAG_LOG") != NULL) { /* (and when the graphics chip has finished it: lag_fence) */
+    GsPhoto_Poll(sDev);
+    if (sPhotoFrame) {
+        GsPhoto_Submitted(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd));
+        sPhotoFrame = 0;
+        { extern void Port_LagMark(int what); Port_LagMark('S'); }
+    } else if (getenv("BT3_LAG_LOG") != NULL) { /* (and when the graphics chip has finished it: lag_fence) */
         SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
         extern void Port_LagMark(int what);
         Port_LagMark('S');
@@ -2253,6 +2418,7 @@ static void vk_frame_end(void) {
         }
 capture_done: ;
     }
+    if(!gPortResim)dios_capture_gpu(best);
     for (i = 0; i < gsTargetCount; i++) {
         gsTargets[i].draws = 0;
     }
@@ -2307,7 +2473,7 @@ static int vk_target_read(int i, uint8_t *rgba) {
     if (px != NULL) {
         for (y = 0; y < 448; y++) {
             for (x = 0; x < 512; x++) {
-                memcpy(rgba + (y * 512 + x) * 4, px + ((size_t)(y * SCALE + SCALE / 2) * w + x * SCALE + SCALE / 2) * 4, 4);
+                memcpy(rgba + (y * 512 + x) * 4, px + ((size_t)((y + .5f) * SCALE) * w + (size_t)((x + .5f) * SCALE)) * 4, 4);
             }
         }
         SDL_UnmapGPUTransferBuffer(sDev, tb);

@@ -30,6 +30,7 @@
 #include <SDL3/SDL.h>   /* the one window both back ends share */
 #include "gs_internal.h"
 #include "gs_draw.h"
+#include "render_pacing.h"
 #include "../../include/port_render_markers.h"
 #include "menu_wide_layout.h"
 #include "menu_panel_layout.h"
@@ -49,6 +50,8 @@ int GsDraw_Cutout(void) {
 #include "menu_labels.h"      /* European menu art and native language selector pictures */
 #include "mods.h"             /* the look script mods ask for (bt3.look) */
 #include "hd_models.h"        /* HD models: replacement pieces, glTF export */
+#include "tag_menu_movie.h"
+#include "../../../include/hud_placement.h"
 #include <math.h>
 
 /* Stage-name overlay: defined here (C) so both the renderer (gs_gpu.c) and the game's menu (menu_c_e.c) can
@@ -135,7 +138,7 @@ void Gs_HoldFrame(void) {
 extern int Bt4MenuHD_Request(const uint32_t *, int, int, int, uint64_t, uint32_t **);
 /* BT4 R3: native artworks and glyph sprites come only from disc or the external pack. */
 static const int sMenuHD = 0;
-static int sOnlineQualityScale = -1;
+static float sOnlineQualityScale = -1;
 extern int Port_GameProfileMenuActive(void);
 static int sSmooth2d = 1; /* the setting "2D filtering" (smooth_2d; BT3_2D_SMOOTH=0/1 wins): 1 smooth */
 static int sWholeFrame; /* the draw being set up shows a frame the game read back (the cross-fade) */
@@ -157,8 +160,8 @@ static int sFullscreen;
 static float sWantAspect;
 static int sDisplaySetting;
 
-int gsScale = 2;
-int gsPendingScale;
+float gsScale = 2;
+float gsPendingScale;
 GsTex gsWhite;
 GsDraw *gsDraws;
 uint32_t gsDrawCount;
@@ -309,7 +312,12 @@ static int menu_piece_moving(const Vtx *v, const Vtx *last, float x0, float x1, 
 
 static void menu_hd_trim(uint64_t incoming);
 static void texture_cache_trim(void);
+void GsGpu_InterpPump(int ahead_ms, int all);
 void GsGpu_ListStart(void) {
+    /* In a single-threaded backend the next list can arrive before the final
+       scheduled picture. Finish it before replacing its geometry or textures,
+       so the next interpolation uses the immediately preceding game tick. */
+    if (!gGsResim) { GsGpu_InterpPump(0, 1); }
     texture_cache_trim();
     menu_hd_trim(0);
     sMenuFree = 0;
@@ -519,7 +527,7 @@ static uint32_t clut_hash(uint32_t cbp, uint32_t cpsm, uint32_t count) {
    next to the program the first time and kept, at the PNG's own size, so it is drawn at full resolution and in the
    game's own order. */
 #include "../../../include/menu/tbo_art.h"
-#define TBO_NAME(id, name) name,
+#define TBO_NAME(id, name) [id] = name,
 static const char *const kTboNames[TBO_ART_COUNT] = {TBO_ART_LIST(TBO_NAME)};
 #undef TBO_NAME
 static GsTex sTboTex[TBO_ART_COUNT];
@@ -664,6 +672,66 @@ int Port_CharaRenderTune(int what) {
     return what >= 0 && what < 4 ? v[what] : -9999;
 }
 
+static GsTex sMainTagEmblem;
+static unsigned char sMainTagEmblemMissing;
+
+static int tbo_emblem_outer_pixel(const uint8_t *pixel) {
+    unsigned hi=pixel[0],lo=pixel[0];
+    for(int i=1;i<3;++i){if(pixel[i]>hi)hi=pixel[i];if(pixel[i]<lo)lo=pixel[i];}
+    return pixel[3]<128||(hi>=80&&hi-lo<=24);
+}
+
+/* Strip white sticker outlines connected to transparent space, including the
+ * counters of letters. Keep enclosed highlights and the black contour. */
+static void tbo_remove_outer_halo(uint8_t *pixels,uint32_t w,uint32_t h) {
+    const size_t count=(size_t)w*h;
+    uint8_t *seen=calloc(count,1);
+    uint32_t *queue=malloc(count*sizeof(*queue));
+    size_t head=0,tail=0;
+    if(!seen||!queue){free(seen);free(queue);return;}
+    for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x){
+        const uint32_t i=y*w+x;
+        const uint8_t *pixel=pixels+(size_t)i*4;
+        if(pixel[3]<128||((!x||x+1==w||!y||y+1==h)&&tbo_emblem_outer_pixel(pixel))){seen[i]=1;queue[tail++]=i;}
+    }
+    while(head<tail){
+        const uint32_t i=queue[head++],x=i%w,y=i/w;
+        const uint32_t next[4]={x?i-1:i,x+1<w?i+1:i,y?i-w:i,y+1<h?i+w:i};
+        pixels[(size_t)i*4+3]=0;
+        for(int k=0;k<4;++k){const uint32_t n=next[k];
+            if(!seen[n]&&tbo_emblem_outer_pixel(pixels+(size_t)n*4)){seen[n]=1;queue[tail++]=n;}
+        }
+    }
+    free(queue);free(seen);
+}
+
+/* The crest and the T share one logo. Its former rectangular UV crop removed
+ * the right-hand rim. Keep the complete crest and mask the attached lettering
+ * outside its original ellipse. This runs once, without changing the PNG. */
+static uint8_t *tbo_tag_emblem(const SDL_Surface *rgba,uint32_t *width,uint32_t *height) {
+    if(!rgba||rgba->w<16||rgba->h<16)return NULL;
+    const uint32_t w=(uint32_t)rgba->w,h=(uint32_t)rgba->h;
+    const uint32_t cw=(w*676u+1084u)/2168u,top=(h*8u+362u)/725u,ch=(h*689u+362u)/725u;
+    uint8_t *out=malloc((size_t)cw*ch*4);
+    if(!out)return NULL;
+    for(uint32_t y=0;y<ch;++y)for(uint32_t x=0;x<cw;++x){
+        uint8_t *dst=out+((size_t)y*cw+x)*4;
+        const uint32_t sy=y+top<h?y+top:h-1;
+        const uint8_t *src=(const uint8_t*)rgba->pixels+(size_t)sy*rgba->pitch+x*4;
+        memcpy(dst,src,4);
+        const float dx=((float)x+.5f)*2168.0f/w-354.892f;
+        const float dy=((float)sy+.5f)*725.0f/h-347.878f;
+        if(dx>0){
+            const float radius=sqrtf(0.0000106049045f*dx*dx+0.00000108280035f*dx*dy+0.0000099139102f*dy*dy);
+            float coverage=(1.014f-radius)/.007f;
+            if(coverage<0)coverage=0;if(coverage>1)coverage=1;
+            dst[3]=(uint8_t)(dst[3]*coverage+.5f);
+        }
+    }
+    tbo_remove_outer_halo(out,cw,ch);
+    *width=cw;*height=ch;return out;
+}
+
 /* Makes a texture of RGBA pixels (the GS's alpha) with its smaller copies, each half the one before, averaged by
    2 x 2: these pictures are mostly shown smaller than they are (letters, the crest), and one sample of the full
    picture per pixel shimmers. Takes `px`; 0 if no texture could be had. */
@@ -765,6 +833,21 @@ static GsTex tbo_text_texture(uint32_t id) {
     return tex;
 }
 
+static GsTex sTagMovieTex;
+#include "ranked_ball_art.h"
+static GsTex sRankedBallTex[8];
+static uint32_t sTagMovieSerial;
+static uint64_t sTagMovieSeen;
+
+static void tag_movie_idle(void) {
+    TagMenuMovie_Maintain();
+    if(sTagMovieTex && SDL_GetTicksNS()-sTagMovieSeen>600000000ull) {
+        sBackend->texDestroy(sTagMovieTex);sTagMovieTex=0;sTagMovieSerial=0;
+    }
+}
+
+#include "../../include/bt4_dios_tube.h"
+
 static GsTex tbo_texture(uint32_t id) {
     char path[1024] = {0};
     SDL_Surface *png = NULL, *rgba = NULL;
@@ -773,24 +856,106 @@ static GsTex tbo_texture(uint32_t id) {
     uint32_t *px, w, h, x, y;
     GsTex tex;
     const char *base;
+    const int tagEmblem=id==TBO_MAIN_TAG_EMBLEM;
     GsTex *cached;
     unsigned char *missing;
     int languageArt = id >= TBO_LANG_BG && id <= TBO_LANG_ARROW_RIGHT;
     int renderArt = id >= TBO_RENDER_BASE && id < TBO_RENDER_BASE + TBO_RENDER_COUNT;
 
-    if(id==TBO_MAIN_ONLINE_OFF||id==TBO_MAIN_ONLINE_ON){
-        static GsTex lettering[2];static int tried;
-        if(!tried){
+    if(id>=TBO_DIOS_GIF&&id<TBO_DIOS_GIF+BT4_DIOS_LIMIT){
+        const unsigned slot=id-TBO_DIOS_GIF;
+        static GsTex previews[BT4_DIOS_LIMIT];
+        static unsigned generations[BT4_DIOS_LIMIT],frames[BT4_DIOS_LIMIT];
+        static uint32_t pixels[BT4_DIOS_GIF_W*BT4_DIOS_GIF_H];
+        if(Port_DiosPreviewPixels(slot,&generations[slot],&frames[slot],pixels)){
+            if(!previews[slot])previews[slot]=sBackend->texCreate(BT4_DIOS_GIF_W,BT4_DIOS_GIF_H,GS_TEXFMT_RGBA8,1);
+            uint32_t *upload=previews[slot]?malloc(sizeof(pixels)):NULL;
+            if(upload){memcpy(upload,pixels,sizeof(pixels));sBackend->texUpload(previews[slot],0,BT4_DIOS_GIF_W,BT4_DIOS_GIF_H,GS_TEXFMT_RGBA8,upload,sizeof(pixels));}
+            else generations[slot]=0;
+        }
+        return previews[slot]?previews[slot]:gsWhite;
+    }
+
+    if(id>=TBO_RANKED_BALL_BASE&&id<TBO_RANKED_BALL_BASE+8){
+        unsigned ball=id-TBO_RANKED_BALL_BASE;
+        if(!sRankedBallTex[ball]&&sBackend->texSlotsLeft()>0){
+            uint32_t *pixels=RankedBall_Pixels((int)ball);
+            if(pixels)sRankedBallTex[ball]=tbo_upload(pixels,128,128);
+        }
+        return sRankedBallTex[ball]?sRankedBallTex[ball]:gsWhite;
+    }
+
+    if(id==TBO_TAG_MOVIE) {
+        uint32_t mw=0,mh=0;
+        unsigned char *movie;
+        if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_MOVIE_DISABLE"))return tbo_texture(TBO_TAG_ART);
+        sTagMovieSeen=SDL_GetTicksNS();
+        movie=TagMenuMovie_Pixels(&mw,&mh,&sTagMovieSerial);
+        if(movie) {
+            if(!sTagMovieTex)sTagMovieTex=sBackend->texCreate(mw,mh,GS_TEXFMT_RGBA8,1);
+            if(sTagMovieTex)sBackend->texUpload(sTagMovieTex,0,mw,mh,GS_TEXFMT_RGBA8,movie,mw*mh*4);
+            else {free(movie);sTagMovieSerial=0;}
+            if(getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_MOVIE_CAPTURE")){
+                static unsigned captured,previous;
+                extern int gPortTagUiCaptureRequest;
+                if(sTagMovieSerial>=previous+1 && captured<240){
+                    previous=sTagMovieSerial;gPortTagUiCaptureRequest=200+(int)captured++;
+                }
+            }
+        }
+        if(sTagMovieTex&&sTagMovieSerial)return sTagMovieTex;
+        id=TBO_TAG_ART; /* silhouette poster while the first frame is decoded */
+    }
+
+    if(id==TBO_MAIN_ONLINE_OFF||id==TBO_MAIN_ONLINE_ON||id==TBO_MAIN_TAG_OFF||id==TBO_MAIN_TAG_ON||
+       id==TBO_MAIN_ZW_OFF||id==TBO_MAIN_ZW_ON){
+        static GsTex lettering[3][2];
+        static int tried[3];
+        static const char *labels[]={"Tenkaichi Budokai Online","Tag Team","Z Warriors"};
+        int item=(id==TBO_MAIN_ZW_OFF||id==TBO_MAIN_ZW_ON)?2:id==TBO_MAIN_TAG_OFF||id==TBO_MAIN_TAG_ON;
+        int selected=id==TBO_MAIN_ONLINE_ON||id==TBO_MAIN_TAG_ON||id==TBO_MAIN_ZW_ON;
+        if(!tried[item]){
             extern int MenuLabels_Bt4MainItem(const char *,const char *,unsigned char **);
             unsigned char *pics[2]={0};const char *root=getenv("BT3_DATA");
-            if(MenuLabels_Bt4MainItem(root?root:"gamedata","Tenkaichi Budokai Online",pics))for(int k=0;k<2;k++){
+            const char *dump=getenv("BT4_RENDER_TEST")&&item==2?getenv("BT4_NATIVE_LABEL_DUMP"):NULL;
+            if(dump&&getenv("BT4_NATIVE_LABEL_ROOT"))root=getenv("BT4_NATIVE_LABEL_ROOT");
+            if(MenuLabels_Bt4MainItem(root?root:"gamedata",labels[item],pics))for(int k=0;k<2;k++){
+                if(dump){
+                    char path[1024];
+                    snprintf(path,sizeof(path),"%s-%d.rgba",dump,k);
+                    SDL_SaveFile(path,pics[k],512*32*4);
+                }
                 for(int i=0;i<512*32;i++)pics[k][i*4+3]=(pics[k][i*4+3]*128u+127)/255;
-                lettering[k]=tbo_upload((uint32_t*)pics[k],512,32); /* upload owns the pixels */
+                lettering[item][k]=tbo_upload((uint32_t*)pics[k],512,32); /* upload owns the pixels */
+            }else if(item==2){
+                extern uint8_t *MenuText_LineRender(int,const char*,int,int,int*,int*,int*);
+                int width=0,height=0,baseline=0;
+                uint8_t *letters=MenuText_LineRender(0,labels[item],22,3,&width,&height,&baseline);
+                for(int k=0;k<2;k++){
+                    uint32_t *canvas=calloc(512*32,sizeof(*canvas));
+                    if(!canvas)continue;
+                    if(letters)for(int y=0;y<32;y++)for(int x=0;x<SDL_min(512,width+12);x++){
+                        int v=y-26+baseline,u=x-2-(29-y)/4;
+                        unsigned core=0,outline=0;
+                        if(u>=0&&u<width&&v>=0&&v<height)core=letters[v*width+u];
+                        for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++)
+                            if(u+dx>=0&&u+dx<width&&v+dy>=0&&v+dy<height)
+                                outline=SDL_max(outline,letters[(v+dy)*width+u+dx]);
+                        if(outline){
+                            const unsigned ink=core*(k?255u:230u)/outline;
+                            canvas[y*512+x]=ink*0x010101u|((outline*128u+127)/255)<<24;
+                        }
+                    }
+                    lettering[item][k]=tbo_upload(canvas,512,32);
+                }
+                free(letters);
             }else for(int k=0;k<2;k++){
                 uint32_t *blank=calloc(1,4);
-                if(blank)lettering[k]=tbo_upload(blank,1,1);
-            }tried=1;
-        }return lettering[id==TBO_MAIN_ONLINE_ON]?lettering[id==TBO_MAIN_ONLINE_ON]:gsWhite;
+                if(blank)lettering[item][k]=tbo_upload(blank,1,1);
+            }
+            tried[item]=1;
+        }
+        return lettering[item][selected]?lettering[item][selected]:gsWhite;
     }
     if (id >= TBO_TEXT_BASE && id < TBO_TEXT_BASE + TBO_TEXT_SLOTS) {
         return tbo_text_texture(id);
@@ -826,11 +991,11 @@ static GsTex tbo_texture(uint32_t id) {
             return clear != 0 ? clear : gsWhite;
         }
     }
-    if (id >= TBO_ART_COUNT && !languageArt && !renderArt) {
+    if (!languageArt && !tagEmblem && !renderArt && (id >= TBO_ART_COUNT || kTboNames[id] == NULL)) {
         return gsWhite;
     }
-    cached = renderArt ? &sRenderTex[id - TBO_RENDER_BASE] : languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
-    missing = renderArt ? &sRenderMissing[id - TBO_RENDER_BASE] : languageArt ? &sLangMissing[id - TBO_LANG_BG] : &sTboMissing[id];
+    cached = tagEmblem ? &sMainTagEmblem : renderArt ? &sRenderTex[id - TBO_RENDER_BASE] : languageArt ? &sLangTex[id - TBO_LANG_BG] : &sTboTex[id];
+    missing = tagEmblem ? &sMainTagEmblemMissing : renderArt ? &sRenderMissing[id - TBO_RENDER_BASE] : languageArt ? &sLangMissing[id - TBO_LANG_BG] : &sTboMissing[id];
     if (*missing) return gsWhite;
     if (*cached != 0) {
         return *cached;
@@ -848,20 +1013,43 @@ static GsTex tbo_texture(uint32_t id) {
         }
     } else {
         base = SDL_GetBasePath();
-        snprintf(path, sizeof(path), "%stbo/ui/%s.png", base != NULL ? base : "", kTboNames[id]);
+        snprintf(path, sizeof(path), "%stbo/ui/%s.png", base != NULL ? base : "", kTboNames[tagEmblem?TBO_TAG_LOGO:id]);
         png = SDL_LoadPNG(path);
         if (png == NULL) {
-            snprintf(path, sizeof(path), "tbo/ui/%s.png", kTboNames[id]);
+            snprintf(path, sizeof(path), "tbo/ui/%s.png", kTboNames[tagEmblem?TBO_TAG_LOGO:id]);
             png = SDL_LoadPNG(path);
         }
         if (png == NULL) { /* a source checkout: the pictures where they are kept (port/tbo/ui) */
-            snprintf(path, sizeof(path), "port/tbo/ui/%s.png", kTboNames[id]);
+            snprintf(path, sizeof(path), "port/tbo/ui/%s.png", kTboNames[tagEmblem?TBO_TAG_LOGO:id]);
             png = SDL_LoadPNG(path);
         }
     }
     rgba = png != NULL ? SDL_ConvertSurface(png, SDL_PIXELFORMAT_RGBA32) : NULL;
     if (png != NULL) {
         SDL_DestroySurface(png);
+    }
+    if(tagEmblem&&rgba){
+        native=tbo_tag_emblem(rgba,&w,&h);
+        SDL_DestroySurface(rgba);rgba=NULL;
+    }else if(rgba&&(id==TBO_TAG_LOGO||id==TBO_TAG_LOGO_OFF)){
+        w=(uint32_t)rgba->w;h=(uint32_t)rgba->h;
+        native=malloc((size_t)w*h*4);
+        if(native){
+            for(uint32_t row=0;row<h;++row)
+                memcpy(native+(size_t)row*w*4,(const uint8_t*)rgba->pixels+(size_t)row*rgba->pitch,(size_t)w*4);
+            tbo_remove_outer_halo(native,w,h);
+            /* The lettering has one enclosed white speck which the exterior
+             * flood cannot reach. Its orange/yellow fill is saturated; remove
+             * neutral bright matte residue only to the right of the emblem.
+             * Keep the Dragon Ball's intentional white reflection intact. */
+            for(uint32_t row=0;row<h;++row)for(uint32_t col=w*620/2168;col<w;++col){
+                uint8_t *p=native+((size_t)row*w+col)*4;
+                unsigned hi=p[0],lo=p[0];
+                for(unsigned c=1;c<3;++c){if(p[c]>hi)hi=p[c];if(p[c]<lo)lo=p[c];}
+                if(hi>=160&&hi-lo<=24)p[3]=0;
+            }
+            SDL_DestroySurface(rgba);rgba=NULL;
+        }
     }
     if (native == NULL && rgba == NULL) {
         fprintf(stderr, "bt3: artwork: cannot read %s\n", languageArt ? "EU disc selector textures" : path);
@@ -1205,45 +1393,90 @@ static void tex_decode(const TexDecode *d) {
 
 /* GS memory -> an RGBA texture for the current TEX0 (alpha as stored: 0x80 is opaque). The back end makes
    the texture and takes the decoded pixels (freed after it has uploaded them). */
+/* Options has a native controller illustration and a separate strip of eight
+   button glyphs. Match their decoded pixels so the localized action labels
+   elsewhere in the movie are never replaced. */
+static int xbox_options_art(uint32_t *pixels, uint32_t width, uint32_t height) {
+    uint64_t hash = 14695981039346656037ull;
+    const char *name;
+    char path[1024];
+
+    for (uint32_t i=0;i<width*height;++i) {
+        hash = (hash ^ pixels[i]) * 1099511628211ull;
+    }
+    if (height == 128 && hash == 0x6210e0efbf5a35b9ull) name = "xbox_native_controller.png";
+    else if (height == 256 && hash == 0x21f28956992488b2ull) name = "xbox_native_buttons.png";
+    else return 0;
+
+    const char *base = SDL_GetBasePath();
+    snprintf(path,sizeof(path),"%stbo/ui/%s",base ? base : "",name);
+    SDL_Surface *png = SDL_LoadPNG(path);
+    if (!png) {
+        snprintf(path,sizeof(path),"tbo/ui/%s",name);
+        png = SDL_LoadPNG(path);
+    }
+    if (!png) {
+        snprintf(path,sizeof(path),"port/tbo/ui/%s",name);
+        png = SDL_LoadPNG(path);
+    }
+    if (!png) return 0;
+    SDL_Surface *rgba = SDL_ConvertSurface(png,SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(png);
+    if (!rgba) return 0;
+
+    const int valid = rgba->w == (int)width && rgba->h == (int)height;
+    if (valid) {
+        for (uint32_t y=0;y<height;++y)
+            memcpy(pixels+y*width,(const uint8_t *)rgba->pixels+y*rgba->pitch,width*4u);
+    }
+    SDL_DestroySurface(rgba);
+    return valid;
+}
+
 static GsTex texture_get(int ctx, int menuHd) {
     uint64_t t0 = gGs.tex0[ctx] & 0x1FFFFFFFFFFFFFFFull, texa = gGs.texa;
     uint32_t tbp = t0 & 0x3FFF, tbw = (t0 >> 14) & 0x3F, psm = (t0 >> 20) & 0x3F, tw = 1u << ((t0 >> 26) & 15), th = 1u << ((t0 >> 30) & 15);
     uint32_t cbp = (t0 >> 37) & 0x3FFF, cpsm = (t0 >> 51) & 15;
-    uint32_t bits = (uint32_t)Gs_PsmBits(psm), gen = 0, pages, i, x, y, *px;
+    uint32_t bits = (uint32_t)Gs_PsmBits(psm), gen = 0, firstPage, lastPage, i, x, y, *px;
     Tex *t;
     uint64_t tex_t0;
     TexPackImage pack;
     uint32_t packMaxAlpha = 255, rw = tw, rh = th;
     int replaced = 0, menuText = 0, sharedText = 0, battleText = 0, hdPending = 0, packWait = -1;
+    const int usePack = !(sPresentationObject & PORT_OBJECT_WARRIOR) && sTexPackOn && TexPack_Count() != 0;
     /* Language labels are composed before a generic HD pack's menu artwork.
      * A pack must not replace Portuguese lettering with its English bitmap. */
     int localizedMenu = gPortMenuMode && getenv("BT4_PTBR_ROOT") != NULL && bits <= 8;
     int originalBootText = Port_GameProfileMenuActive() && MenuText_IsSharedTexture((int)tbp, (int)cbp);
     int selectedFont = 0;
     uint64_t hdKey = 0;
+    extern int Port_UpdateMenuScreen(void), PortInput_XboxGlyphs(int player);
+    const int xboxOptions = tw == 128 && (th == 128 || th == 256) &&
+                            gPortMenuMode && Port_UpdateMenuScreen() == 39 && PortInput_XboxGlyphs(0);
 
     if (HdModels_Capturing()) HdModels_CaptureTexture(t0); /* (the texture export: menus, HUD and effects for a pack) */
     if (tw > 1024) { tw = 1024; }
     if (th > 1024) { th = 1024; }
     rw = tw; rh = th;
     menuHd = (menuHd || Port_GameProfileMenuActive()) && sMenuHD >= 2 && tw >= 16 && th >= 16;
-    pages = ((tbw ? tbw : 1) * 64 * th * (bits == 24 ? 32 : bits) / 8 + 8191) / 8192;
+    Gs_TexturePages(tbp, tbw, psm, 0, 0, tw, th, &firstPage, &lastPage);
     /* `gen` identifies the CONTENT: a hash over the pages the texture and its palette occupy */
-    for (i = 0; i <= pages; i++) {
-        gen = (gen ^ Gs_PageHash(tbp / 32 + i)) * 16777619u + i;
+    for (i = firstPage; i <= lastPage; i++) {
+        gen = (gen ^ Gs_PageHash(i)) * 16777619u + (i - firstPage);
     }
     if (bits <= 8) {
         gen = (gen ^ clut_hash(cbp, cpsm, bits == 8 ? 256 : 16)) * 16777619u;
     }
     /* Font replacements follow their settings and resolution. A new label catalog also refreshes cached Battle
        texture identities when the artwork is still on "Original". */
-    gen ^= MenuText_TexKey((int)tw, (int)th, bits <= 8, (int)tbp, (int)cbp, MenuText_RasterScale(SCALE));
+    gen ^= MenuText_TexKey((int)tw, (int)th, bits <= 8, (int)tbp, (int)cbp, MenuText_RasterScale((int)ceilf(SCALE)));
     if (menuHd) { gen ^= 0xB7404D00u + (uint32_t)sMenuHD; }
     if (originalBootText) { gen ^= 0xB007F017u; }
+    if (xboxOptions) { gen ^= 0x58B04F19u; }
     gen ^= bits <= 8 ? MenuLabels_ArtKey() : 0; /* the chosen language's menu art ready: decoded again */
     int toonSharp = sToonWanted ? Mods_Look()->shading : 0; /* (a fighter's shading ramp, redrawn: its own copy) */
     if (toonSharp > 0) { gen ^= 0x70017000u + (uint32_t)toonSharp * 0x9E3779B1u; }
-    if (sTexPackOn && TexPack_Count() != 0) {
+    if (usePack) {
         gen ^= 0x5BD1E995u; /* with the pack and without it are different textures: switching it takes effect at once */
     }
     if (menuHd) {
@@ -1303,7 +1536,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     tex_t0 = gpu_now();
     selectedFont = MenuText_WantsTexture((int)tw, (int)th, bits <= 8, (int)tbp, (int)cbp);
     /* a texture pack's replacement for this texture, if there is one (gs_texpack.c) */
-    if (sTexPackOn && TexPack_Count() != 0) {
+    if (usePack) {
         int id = TexPack_Lookup(tbp, tbw, psm, tw, th, (uint32_t)((t0 >> 34) & 1), cbp, cpsm, &packMaxAlpha);
         int got = id >= 0 ? TexPack_Get(id, &pack) : -1;
         if (got > 0 && sBackend->texSlotsLeft() >= pack.levels && pack_budget_take(&pack)) {
@@ -1317,7 +1550,7 @@ static GsTex texture_get(int ctx, int menuHd) {
         }
     }
     /* A texture pack still uses the game's source pixels to identify Battle text for widescreen geometry. */
-    px = !replaced || localizedMenu || selectedFont || originalBootText || MenuText_MayHaveBattleTexture((int)tw, (int)th, bits <= 8) ?
+    px = !replaced || localizedMenu || selectedFont || originalBootText || xboxOptions || MenuText_MayHaveBattleTexture((int)tw, (int)th, bits <= 8) ?
          malloc((size_t)tw * th * 4) : NULL;
     if (!replaced && px == NULL) { return gsWhite; }
     {   /* a palette's colours read and expanded once, by the index as stored (8-bit: the GS's order of the 256 entries
@@ -1353,6 +1586,12 @@ static GsTex texture_get(int ctx, int menuHd) {
     }
     if(px==NULL && replaced && !gPortMenuMode && Mods_Look()->energy_light>0)
         texture_light_average(tbp,tbw,psm,tw,th,cbp,cpsm,bits,sTexAvg);
+    if (px != NULL && xboxOptions && xbox_options_art(px,tw,th)) {
+        replaced = 0;
+        packWait = -1;
+        rw = tw;
+        rh = th;
+    }
     if (px != NULL && !replaced && bits <= 8) {
         MenuLabels_ArtSwap((unsigned char *)px, (int)tw, (int)th); /* the European picture, in the chosen language */
     }
@@ -1372,7 +1611,7 @@ static GsTex texture_get(int ctx, int menuHd) {
     if ((!replaced || localizedMenu || selectedFont) && px != NULL) {
         int mw, mh;
         uint64_t font_t0 = gpu_now();
-        int textScale = MenuText_RasterScale(SCALE);
+        int textScale = MenuText_RasterScale((int)ceilf(SCALE));
         uint8_t *text = MenuText_RenderGlyphs((uint8_t *)px, (int)tw, (int)th, (int)tbp, (int)cbp, textScale, &mw, &mh);
         sharedText = text != NULL;
         if (text == NULL) { text = MenuText_Render((uint8_t *)px, (int)tw, (int)th, bits <= 8, textScale, &mw, &mh); }
@@ -1932,7 +2171,7 @@ static int draw_state(int ctx, int topo, int sprite, int vu, GsDraw *d, float *u
     d->misc[2] = (float)(gGs.fba[ctx] & 1);
     d->blendc = (float)((gGs.alpha[ctx] >> 32) & 0xFF) / 128.0f;
     {
-        int ts = lowres_now(d->target) ? 1 : SCALE; /* (a work buffer at the PS2's resolution: target_lowres) */
+        float ts = lowres_now(d->target) ? 1.0f : SCALE; /* (a work buffer at the PS2's resolution: target_lowres) */
         d->scissor[0] = (int)(sc & 0x7FF) * ts;
         d->scissor[1] = (int)((sc >> 32) & 0x7FF) * ts;
         d->scissor[2] = ((int)((sc >> 16) & 0x7FF) + 1) * ts - d->scissor[0];
@@ -2153,6 +2392,7 @@ static int presentation_hud(void) {
 }
 extern int PortHud_Hidden(void);
 static int sHudScope;
+static int sHudPlacement;
 extern int Mods_HudHidden(void);
 void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
     if (GsDraw_Cutout()) return; /* (only the fighters) */
@@ -2178,6 +2418,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
     }
     int battleText = !d.tex_is_target && sLast != NULL && sLast->tex == d.tex && sLast->battleText;
     int tbo = (prim >> 4) & 1 && ((t0 >> 20) & 0x3F) == TBO_PSM; /* a Tenkaichi Budokai Online picture */
+    const int nativeXboxGlyph = tbo && (t0 & 2u);
     if (type == 6 || fst) {
         d.sampler &= 7; /* 2D art: never the smaller copies of a replacement */
     }
@@ -2186,6 +2427,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
         if((gGs.tex1[ctx]&1)&&((t0>>37)&0x3FFF)<TBO_TEXT_BASE)d.sampler&=~8;
         if (((t0 >> 37) & 0x3FFF) >= TBO_TEXT_BASE && getenv("BT4_TEXT_MIPS") != NULL && atoi(getenv("BT4_TEXT_MIPS"))==0) d.sampler &= ~8;
     }
+    if (nativeXboxGlyph) d.sampler |= 2 | 4;
     if ((type == 6 || fst) && !d.tex_is_target && !tbo) {
         /* 2D art: sprites, and triangles with whole-texel coordinates (the logo, HUD pieces drawn as quads):
            texture coordinates per GS pixel (gs.frag). Not for a texture pack's replacement: that has several
@@ -2416,7 +2658,8 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
     int hudPanel = presentation_hud() && gsAnchor >= 1 && gsAnchor <= 6;
     if (gsAnchor != 20 && Port_IsWide() && (!gPortMenuMode || ((gsAnchor == 9 || (gsAnchor >= 11 && gsAnchor <= 19) || gsAnchor == 23) && Port_MenusWide()) || (gsAnchor == 7 && Port_PageAspectMilli() > 1340) ||
                           (battleText && Port_PageAspectMilli() > 1340)) &&
-        !sWholeFrame && (!d.tex_is_target || hudPanel) && !tbo && (hudPanel || type == 6 || fst || battleText || gsAnchor == 8 || (gPortMenuMode && gsAnchor >= 9)) &&
+        !sWholeFrame && (!d.tex_is_target || hudPanel) && (!tbo || nativeXboxGlyph) &&
+        (hudPanel || type == 6 || fst || battleText || gsAnchor == 8 || (gPortMenuMode && gsAnchor >= 9)) &&
         gsTargets[d.target].fbp == (uint32_t)gGsMainFbp) {
         /* HUD quads keep their layout even when their sheet comes from a render target
            or an animated mask spans most of the page. World effects keep their own rules. */
@@ -2551,6 +2794,16 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
         }
     }
     d.hud = presentation_hud() ? (uint32_t)(gsAnchor + 1) : 0;
+    if (sHudPlacement && !gPortMenuMode && gsTargets[d.target].fbp == (uint32_t)gGsMainFbp) {
+        int x, y;
+        Port_HudGetOffset(sHudPlacement, &x, &y);
+        if (x || y) {
+            for (uint32_t i = d.first; i < gsVertCount; i++) {
+                gsVerts[i].x += (float)x;
+                gsVerts[i].y += (float)y;
+            }
+        }
+    }
     d.count = gsVertCount - d.first;
     if (lowres_now(d.target)) { /* into a work buffer at the PS2's resolution: its corner (target_lowres) */
         uint32_t k;
@@ -2900,7 +3153,7 @@ void Port_TagHudTrace(int actor,int front,int kind,const float *basis,const floa
 static int grade_supported(void) {
     if(sBackend==&sVulkanBackend)return 1;
 #ifdef _WIN32
-    if(sBackend==&sDirect3D12Backend)return 1;
+    if(sBackend==&sDirect3D12Backend || sBackend==&sDirect3D11Backend)return 1;
 #endif
     return 0;
 }
@@ -2952,7 +3205,14 @@ static void grade_add(void) {
     sGradeFrame = gGsFrame;
 }
 
+#include "tag_hud_anchor.h"
+static ThaState sTagRenderAnchors;
+int Port_TagRenderAllyAnchor(int pane,int actor,float *x,float *y){return ThaGet(&sTagRenderAnchors,pane,actor,x,y);}
 void GsGpu_Native(int effect) {
+    if (effect >= HUD_PLACEMENT_MARKER && effect < HUD_PLACEMENT_MARKER + HUD_PLACE_COUNT) {
+        sHudPlacement = effect - HUD_PLACEMENT_MARKER;
+        return;
+    }
     if((effect&0xF0000000)==0x40000000){sPresentationObject=(uint32_t)effect&0x0FFFFFFF;return;}
     if(effect==0x70 || effect==0x71){
         sPresentationHudScope=effect==0x70;
@@ -2962,7 +3222,8 @@ void GsGpu_Native(int effect) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
-    if (effect >= 0x72 && effect <= 0x77) {
+    if(ThaMarker(&sTagRenderAnchors,(unsigned)effect))return;
+    if (effect >= 0x72 && effect <= 0x7B) {
         int bit = 1 << ((effect - 0x72) >> 1);
         sHudScope = (effect & 1) == 0 ? sHudScope | bit : sHudScope & ~bit;
         return;
@@ -3080,7 +3341,7 @@ static int scale_apply(void) {
     gsPendingScale = 0;
     sBackend->scaleChanged();
     gsTargetCount = 0;
-    fprintf(stderr, "bt3: internal resolution %dx (%d x %d)\n", gsScale, 512 * gsScale, 448 * gsScale);
+    fprintf(stderr, "bt3: internal resolution %.2fx (%d x %d)\n", (double)gsScale, (int)(512 * gsScale), (int)(448 * gsScale));
     return 1;
 }
 
@@ -3098,6 +3359,41 @@ static void menu_labels_apply(void) {
 /* Created (with SDL's video subsystem) before the device / the GL context: everything the user can choose
    about it (BT3_WINDOW, BT3_DISPLAY, BT3_FULLSCREEN, the saved settings, the aspect ratio) is decided here,
    so both back ends show the same window. `opengl` requests a window a GL context can be made current on. */
+#ifdef _WIN32
+/* The Windows caption normally enters a modal sizing loop inside the SDL event
+ * pump. A captured caption drag keeps processing the normal game loop. */
+static WNDPROC sGameWindowProc;
+static POINT sGameDragStart;
+static RECT sGameDragRect;
+static int sGameDragging;
+
+static LRESULT CALLBACK game_window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam){
+    extern int Port_NetSession(void),Port_TagBattleRenderActive(void);
+    const int online=Port_NetSession()||Port_TagBattleRenderActive();
+    if(message==WM_NCLBUTTONDOWN&&wparam==HTCAPTION&&online&&!IsZoomed(hwnd)){
+        if(GetCursorPos(&sGameDragStart)&&GetWindowRect(hwnd,&sGameDragRect)){
+            sGameDragging=1;
+            SetCapture(hwnd);
+            return 0;
+        }
+    }
+    if(message==WM_SYSCOMMAND&&online&&((wparam&0xfff0)==SC_MOVE||(wparam&0xfff0)==SC_SIZE))return 0;
+    if(sGameDragging&&message==WM_MOUSEMOVE){
+        POINT cursor;
+        if(GetCursorPos(&cursor))SetWindowPos(hwnd,NULL,
+            sGameDragRect.left+cursor.x-sGameDragStart.x,sGameDragRect.top+cursor.y-sGameDragStart.y,
+            0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        return 0;
+    }
+    if(sGameDragging&&(message==WM_LBUTTONUP||message==WM_CANCELMODE||message==WM_CAPTURECHANGED)){
+        sGameDragging=0;
+        if(GetCapture()==hwnd)ReleaseCapture();
+        if(message==WM_LBUTTONUP)return 0;
+    }
+    return CallWindowProcW(sGameWindowProc,hwnd,message,wparam,lparam);
+}
+#endif
+
 SDL_Window *GsDraw_WindowCreate(int opengl) {
     extern int Port_AspectMilli(void);
     float want = (float)Port_AspectMilli() / 1000.0f;
@@ -3127,6 +3423,16 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
     sDisplaySetting = Port_Setting("display", 0);
     pick = getenv("BT3_DISPLAY") != NULL ? atoi(getenv("BT3_DISPLAY")) : sDisplaySetting;
     sFullscreen = (getenv("BT3_FULLSCREEN") != NULL ? atoi(getenv("BT3_FULLSCREEN")) : Port_Setting("fullscreen", 0)) != 0;
+    if (!sFullscreen && !getenv("BT3_WINDOW") && !getenv("BT4_RENDER_TEST")) {
+        int percent = Port_Setting("window_percent", 0);
+        SDL_Rect usable;
+        SDL_DisplayID display = pick >= 1 && pick <= count ? displays[pick - 1] : SDL_GetPrimaryDisplay();
+        if ((percent == 50 || percent == 75 || percent == 100) && SDL_GetDisplayUsableBounds(display, &usable)) {
+            h = (int)fminf(usable.h * percent / 100.0f, usable.w * percent / (100.0f * want));
+            if (h < 240) h = 240;
+            w = (int)(h * want + .5f);
+        }
+    }
     sWantAspect = want;
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "BT4decomp");
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
@@ -3153,6 +3459,11 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
         HINSTANCE module=GetModuleHandleW(NULL);
         HICON large=(HICON)LoadImageW(module,MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON),LR_SHARED);
         HICON small=(HICON)LoadImageW(module,MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
+        if(hwnd){
+            sGameDragging=0;
+            sGameWindowProc=(WNDPROC)GetWindowLongPtrW(hwnd,GWLP_WNDPROC);
+            if(sGameWindowProc)SetWindowLongPtrW(hwnd,GWLP_WNDPROC,(LONG_PTR)game_window_proc);
+        }
         if(hwnd&&large)SendMessageW(hwnd,WM_SETICON,ICON_BIG,(LPARAM)large);
         if(hwnd&&small)SendMessageW(hwnd,WM_SETICON,ICON_SMALL,(LPARAM)small);
         if(getenv("BT4_RENDER_TEST"))fprintf(stderr,"bt4 game icon: resource=1 large=%d small=%d window=%d\n",large!=NULL,small!=NULL,hwnd!=NULL);
@@ -3163,7 +3474,7 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
     if (sWindow != NULL && !sFullscreen) {
         SDL_SetWindowSize(sWindow, (int)((float)h * want + 0.5f), h); /* (the height BT3_WINDOW asked for, at the picture's shape) */
     }
-    fprintf(stderr, "bt3: internal resolution %dx (%d x %d)\n", gsScale, 512 * gsScale, 448 * gsScale);
+    fprintf(stderr, "bt3: internal resolution %.2fx (%d x %d)\n", (double)gsScale, (int)(512 * gsScale), (int)(448 * gsScale));
     return sWindow;
 }
 
@@ -3209,6 +3520,8 @@ int Port_FxOff(int bit) {
 
 void GsGpu_GetSettings(PortVideo *v) {
     v->scale = sOnlineQualityScale>=0?sOnlineQualityScale:(gsPendingScale ? gsPendingScale : gsScale);
+    v->performance = sPerformanceMode;
+    v->windowPercent = Port_Setting("window_percent", 0);
     v->aspectMilli = Port_AspectMilli();
     v->fullscreen = sFullscreen;
     v->fxOff = (int)gsFxOff;
@@ -3233,16 +3546,31 @@ void GsGpu_GetSettings(PortVideo *v) {
 
 /* Applies what differs from the current state, all of it at once, and keeps it for the next run. */
 void GsGpu_SetSettings(const PortVideo *v) {
-    PortVideo limited;
-    if (sPerformanceMode) {
-        limited = *v; limited.scale = 1; limited.fxOff |= 1 | 2 | 32;
-        limited.glow = 15; limited.glare = 0; limited.sharpBlur = 0; limited.texPack = 0;
-        v = &limited;
-    }
-    PortVideo now;
+    PortVideo adjusted, now;
     GsGpu_GetSettings(&now);
+    if (!!v->performance != sPerformanceMode) {
+        adjusted = *v;
+        if (v->performance) {
+            Port_SettingSave("quality_scale_percent", (int)(now.scale * 100.0f + .5f));
+            Port_SettingSave("quality_fx_off", now.fxOff);
+            Port_SettingSave("quality_glow", now.glow);
+            Port_SettingSave("quality_glare", now.glare);
+            Port_SettingSave("quality_sharp_blur", now.sharpBlur);
+            adjusted.scale = now.scale < 1.0f ? now.scale : 1.0f;
+            adjusted.fxOff |= 8 | 16 | 32 | 64; /* post-processing and weather; never remove attacks */
+            adjusted.glow = 30; adjusted.glare = 0; adjusted.sharpBlur = 0;
+        } else {
+            adjusted.scale = Port_Setting("quality_scale_percent", 200) / 100.0f;
+            adjusted.fxOff = Port_Setting("quality_fx_off", 0);
+            adjusted.glow = Port_Setting("quality_glow", GLOW_DEFAULT);
+            adjusted.glare = Port_Setting("quality_glare", GLOW_DEFAULT);
+            adjusted.sharpBlur = Port_Setting("quality_sharp_blur", 1);
+        }
+        sPerformanceMode = !!v->performance;
+        v = &adjusted;
+    }
     if (v->scale != now.scale) {
-        int requested=v->scale<1?1:v->scale>8?8:v->scale;
+        float requested = v->scale <= .5f ? .5f : v->scale < 1.0f ? .75f : v->scale > 8.0f ? 8.0f : (float)(int)v->scale;
         if(sOnlineQualityScale>=0){sOnlineQualityScale=requested;gsPendingScale=requested;}
         else gsPendingScale=requested; /* applied between two frames */
     }
@@ -3275,6 +3603,16 @@ void GsGpu_SetSettings(const PortVideo *v) {
         GsGl_Vsync(v->vsync);
         Port_SettingSave("vsync", v->vsync);
     }
+    if (v->windowPercent != now.windowPercent && sWindow && !sFullscreen && !getenv("BT4_RENDER_TEST")) {
+        int percent = v->windowPercent == 50 || v->windowPercent == 75 || v->windowPercent == 100 ? v->windowPercent : 0;
+        SDL_Rect usable;
+        if (percent && SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(sWindow), &usable)) {
+            int h = (int)fminf(usable.h * percent / 100.0f, usable.w * percent / (100.0f * sWantAspect));
+            if (h < 240) h = 240;
+            SDL_SetWindowSize(sWindow, (int)(h * sWantAspect + .5f), h);
+        }
+        Port_SettingSave("window_percent", percent);
+    }
     sDisplaySetting = v->display;
     sTexPackOn = v->texPack != 0;
     MenuText_SetFont(v->menuFont);
@@ -3285,14 +3623,17 @@ void GsGpu_SetSettings(const PortVideo *v) {
     Port_SettingSave("menu_font_id", MenuText_FontIdToSave());
     sSmooth2d = v->smooth2d != 0;
     Port_SettingSave("smooth_2d", sSmooth2d);
-    if (!sPerformanceMode) Port_SettingSave("texture_pack", sTexPackOn);
-    if (!sPerformanceMode) Port_SettingSave("scale", sOnlineQualityScale>=0?sOnlineQualityScale:(gsPendingScale ? gsPendingScale : gsScale));
+    Port_SettingSave("texture_pack", sTexPackOn);
+    float chosenScale = sOnlineQualityScale >= 0 ? sOnlineQualityScale : (gsPendingScale ? gsPendingScale : gsScale);
+    Port_SettingSave("scale_percent", (int)(chosenScale * 100.0f + .5f));
+    Port_SettingSave("scale", (int)ceilf(chosenScale)); /* older clients keep a valid preference */
+    Port_SettingSave("performance_mode", sPerformanceMode);
     Port_SettingSave("aspect_milli", Port_AspectMilli());
     Port_SettingSave("fullscreen", sFullscreen);
-    if (!sPerformanceMode) Port_SettingSave("fx_off", (int)gsFxOff);
-    if (!sPerformanceMode) Port_SettingSave("glow", gsGlowPercent);
-    if (!sPerformanceMode) Port_SettingSave("glare", gsGlarePercent);
-    if (!sPerformanceMode) Port_SettingSave("sharp_blur", gsSharpBlur);
+    Port_SettingSave("fx_off", (int)gsFxOff);
+    Port_SettingSave("glow", gsGlowPercent);
+    Port_SettingSave("glare", gsGlarePercent);
+    Port_SettingSave("sharp_blur", gsSharpBlur);
     Port_SettingSave("music", gPortMusicPercent);
     Port_SettingSave("effects", gPortSePercent);
     Port_SettingSave("voices", gPortVoicePercent);
@@ -3306,8 +3647,9 @@ int GsGpu_Init(void) {
     const char *api = getenv("BT3_GPU_API");
     GsBackend *sb;
 
-    gsScale = getenv("BT3_SCALE") != NULL ? atoi(getenv("BT3_SCALE")) : Port_Setting("scale", 2);
-    gsScale = gsScale < 1 ? 1 : gsScale > 8 ? 8 : gsScale;
+    gsScale = getenv("BT3_SCALE") != NULL ? (float)atof(getenv("BT3_SCALE")) : Port_Setting("scale_percent", Port_Setting("scale", 2) * 100) / 100.0f;
+    gsScale = !isfinite(gsScale) || gsScale <= 0 ? 2.0f : gsScale <= .5f ? .5f : gsScale < 1.0f ? .75f : gsScale > 8 ? 8 : (float)(int)gsScale;
+    sPerformanceMode = Port_Setting("performance_mode", 0) != 0;
     gsPendingScale = 0;
     gsVerts = malloc(MAX_VERTS * sizeof(Vtx));
     gsVuVerts = malloc(MAX_VU_VERTS * 48);
@@ -3320,7 +3662,8 @@ int GsGpu_Init(void) {
         sb = saved == 1 ? &sGlBackend : &sVulkanBackend;
 #ifdef _WIN32
         if (saved == 2) { sb = &sDirect3D12Backend; }
-        if (saved == 3 || saved == 4) {
+        if (saved == 3) { sb = &sDirect3D11Backend; }
+        if (saved == 4) {
             sb=&sDirect3D12Backend;Port_SettingSave("gpu_api",2);Port_SettingsWrite();
             fprintf(stderr,"bt4: retired DirectX preference migrated to DirectX 12\n");
         }
@@ -3334,22 +3677,19 @@ int GsGpu_Init(void) {
     } else if (strcmp(api, "dx9") == 0 || strcmp(api, "direct3d9") == 0) {
         sb = &sDirect3D12Backend; /* retired legacy request */
     } else if (strcmp(api, "dx11") == 0 || strcmp(api, "direct3d11") == 0) {
-        sb = &sDirect3D12Backend; /* retired legacy request */
+        sb = &sDirect3D11Backend;
     } else if (strcmp(api, "dx12") == 0 || strcmp(api, "direct3d12") == 0) {
         sb = &sDirect3D12Backend;
 #endif
     } else {
-        fprintf(stderr, "bt3: unknown BT3_GPU_API=%s (try vulkan, gl, dx12 or auto)\n", api);
+        fprintf(stderr, "bt3: unknown BT3_GPU_API=%s (try vulkan, gl, dx11, dx12 or auto)\n", api);
         return 0;
     }
-    int qualityScale = gsScale;
-#ifdef _WIN32
-    sPerformanceMode = sb == &sDirect3D9Backend && !getenv("BT4_DX9_QUALITY_TEST");
-    if (sPerformanceMode) gsScale = 1;
-#endif
+    float qualityScale = gsScale;
+
     sBackend = sb;
     if (!sb->init()) {
-        gsScale = qualityScale; sPerformanceMode = 0;
+        gsScale = qualityScale;
         sBackend = NULL;
         if (api != NULL) { return 0; }
         if (sb != &sVulkanBackend) {
@@ -3375,12 +3715,6 @@ renderer_ready:
     MenuText_SetSharedFontId(Port_Setting("text_font_id", 0));
     sTexPackOn = Port_Setting("texture_pack", 1) != 0;
     sSmooth2d = getenv("BT3_2D_SMOOTH") != NULL ? atoi(getenv("BT3_2D_SMOOTH")) != 0 : Port_Setting("smooth_2d", 1) != 0;
-    if (sPerformanceMode) {
-        extern int gsInterp; gsInterp = 0;
-        gsFxOff |= 1u | 2u | 32u; /* outline, glare, camera blur; keep attack effects */
-        gsGlowPercent = 15; gsGlarePercent = 0; gsSharpBlur = 0;
-        fprintf(stderr,"bt4: DX9 Performance: scale=1 outline=off glare=off camera-blur=off texture-pack=%s\n",sTexPackOn?"on":"off");
-    }
     gPortMusicPercent = Port_Setting("music", 100);
     gPortSePercent = Port_Setting("effects", 100);
 
@@ -3428,9 +3762,11 @@ static uint32_t sInterpPrevCount;
 static int sInterpNext;  /* the tick's next picture still to be shown (2..sInterpSteps), 0 = none */
 static int sInterpRepeat; /* the tick could not be blended (a camera cut): its pictures are its own, shown again */
 static int sInterpSteps = 2;
+static int sInterpUnlimited; /* immutable for the scheduled list, even if F1 changes its next setting */
 static unsigned sInterpLastBlank;
 static uint64_t sInterpTickNs = 33366700ull; /* how long the tick being shown lasts */
 static unsigned gInterpTicks;
+static uint64_t sInterpClockStarted;
 static uint64_t sInterpBlendShown, sInterpBlendTook; /* when the in-between picture was handed to the screen; how long replaying its list took */
 static struct { uint32_t verts, vuVerts, vuIdx, vuUni, draws; int anchor; unsigned skipped, native; unsigned tdraws[MAX_TARGETS]; } sInterpSaved;
 unsigned gInterpShown, gInterpSkipped; /* in-between pictures shown / left out since the start */
@@ -4559,6 +4895,19 @@ static Vtx *sInterpPrevVerts, *sInterpBlendVerts;
 static InterpPrim *sInterpPrevPrims, *sInterpPrims;
 static uint32_t sInterpPrevPrimCount, sInterpPrimCount, sInterpPrevVertCount;
 static uint8_t *sInterpPrimUsed;
+/* Correspondence is a property of two native pictures, not their blend time.
+   Keep only the previous XYZ endpoint and whether this piece follows the
+   camera. Capacity follows actual geometry, bounded by the existing maxima. */
+typedef struct InterpEndpoint { float x, y, z; } InterpEndpoint;
+static InterpEndpoint *sInterpPlanPoint;
+static uint8_t *sInterpPlanMode; /* 0: unchanged, 1: paired, 2: camera */
+static int16_t *sInterpPlanView;
+static uint32_t sInterpPlanPointCap, sInterpPlanModeCap, sInterpPlanVerts, sInterpPlanPrims;
+static unsigned sInterpPlanFrame = ~0u;
+static int sInterpPlanBuilding;
+static Vtx *sInterpPlanCheck;
+static uint32_t sInterpPlanCheckCap;
+
 static unsigned gInterpTris, gInterpTrisBlended, gInterpTrisCamera;
 
 /* Where a vertex the game transformed itself was one picture earlier if the thing it belongs to stood still: back to
@@ -4602,6 +4951,33 @@ static int interp_reproject_with(const float *D, const Vtx *v, float *x, float *
 
 static int interp_reproject(const Vtx *v, float *x, float *y, float *z) {
     return interp_reproject_with(sInterpD, v, x, y, z);
+}
+
+/* Keep every corner of a clipped piece in the same projection. Mixing native
+   and warped corners can open a seam or stretch a sliver across the view. */
+static void interp_place_piece(const Vtx *current, Vtx *out, const InterpEndpoint *previous, int count, float t) {
+    InterpEndpoint points[INTERP_PIECE_MAX * 3];
+    int k;
+    for (k = 0; k < count; ++k) {
+        const Vtx *v = &current[k];
+        const InterpEndpoint *old = &previous[k];
+        InterpEndpoint *p = &points[k];
+        if (sInterpHaveDt) {
+            float span = 40.0f + 3.0f * sInterpCamMove;
+            if (!interp_reproject_with(sInterpDt, v, &p->x, &p->y, &p->z) ||
+                !(fabsf(p->x - v->x) <= span && fabsf(p->y - v->y) <= span) ||
+                !(p->z >= 0.0f && p->z <= 1.0f)) return;
+        } else {
+            p->x = old->x + (v->x - old->x) * t;
+            p->y = old->y + (v->y - old->y) * t;
+            p->z = old->z + (v->z - old->z) * t;
+        }
+    }
+    for (k = 0; k < count; ++k) {
+        out[k].x = points[k].x;
+        out[k].y = points[k].y;
+        out[k].z = points[k].z;
+    }
 }
 
 static int sInterpTrust; /* the piece is of a kind known to stand still in the world: no further questions */
@@ -4670,18 +5046,15 @@ static int interp_piece_camera(const InterpPrim *c, float t) {
             return 0;
         }
     }
-    for (k = 0; k < nv; k++) {
-        float xt, yt, zt;
-        if (sInterpHaveDt && interp_reproject_with(sInterpDt, &cv[k], &xt, &yt, &zt)) {
-            ov[k].x = xt; /* where the camera, part of its way, sees the corner */
-            ov[k].y = yt;
-            ov[k].z = zt;
-        } else {
-            ov[k].x = x[k] + (cv[k].x - x[k]) * t;
-            ov[k].y = y[k] + (cv[k].y - y[k]) * t;
-            ov[k].z = z[k] + (cv[k].z - z[k]) * t;
-        }
+    InterpEndpoint previous[INTERP_PIECE_MAX * 3];
+    for (k = 0; k < nv; ++k) previous[k] = (InterpEndpoint){x[k], y[k], z[k]};
+    if (sInterpPlanBuilding) {
+        uint32_t piece = (uint32_t)(c - sInterpPrims);
+        sInterpPlanMode[piece] = 2;
+        sInterpPlanView[piece] = (int16_t)sInterpViewLoaded;
+        memcpy(&sInterpPlanPoint[c->first], previous, nv * sizeof(*previous));
     }
+    interp_place_piece(cv, ov, previous, nv, t);
     return 1;
 }
 static unsigned gInterpWhy[5]; /* no like-drawn triangle before; all too far; 2D with another piece of texture; standing still; (spare) */
@@ -5239,10 +5612,81 @@ static void interp_wall_into_locked(float t, Vtx *buf, int test) {
     }
 }
 
+static int interp_plan_reserve(void) {
+    if (gsVertCount > MAX_VERTS || sInterpPrimCount > INTERP_MAX_PRIMS) {
+        return 0;
+    }
+    if (gsVertCount > sInterpPlanPointCap) {
+        uint32_t n = gsVertCount;
+        void *p = realloc(sInterpPlanPoint, (size_t)n * sizeof(InterpEndpoint));
+        if (!p) { return 0; }
+        sInterpPlanPoint = p;
+        sInterpPlanPointCap = n;
+    }
+    if (sInterpPrimCount > sInterpPlanModeCap) {
+        uint32_t n = sInterpPrimCount;
+        void *p = realloc(sInterpPlanMode, n);
+        if (!p) { return 0; }
+        sInterpPlanMode = p;
+        p = realloc(sInterpPlanView, (size_t)n * sizeof(*sInterpPlanView));
+        if (!p) { return 0; }
+        sInterpPlanView = p;
+        sInterpPlanModeCap = n;
+    }
+    return 1;
+}
+
+static void interp_plan_apply(float t) {
+    memcpy(sInterpBlendVerts, gsVerts, gsVertCount * sizeof(Vtx));
+    for (uint32_t i = 0; i < sInterpPrimCount; i++) {
+        int mode = sInterpPlanMode[i];
+        const InterpPrim *c = &sInterpPrims[i];
+        if (!mode) { continue; }
+        if (mode == 2) {
+            int view = sInterpPlanView[i];
+            /* Preserve the reference group's camera, including groups whose
+               hash covers more than one scissor. Paired motion needs none. */
+            if (view >= 0 && view < sInterpViewCount) {
+                interp_view_load(&sInterpViews[view]);
+                sInterpViewLoaded = view;
+            } else {
+                sInterpHaveDt = 0;
+            }
+        }
+        int nv = c->tris * 3;
+        if (mode == 2) {
+            interp_place_piece(&gsVerts[c->first], &sInterpBlendVerts[c->first],
+                               &sInterpPlanPoint[c->first], nv, t);
+            continue;
+        }
+        for (int k = 0; k < nv; k++) {
+            const Vtx *v = &gsVerts[c->first + k];
+            Vtx *o = &sInterpBlendVerts[c->first + k];
+            const InterpEndpoint *p = &sInterpPlanPoint[c->first + k];
+            o->x = p->x + (v->x - p->x) * t;
+            o->y = p->y + (v->y - p->y) * t;
+            o->z = p->z + (v->z - p->z) * t;
+        }
+    }
+}
+
 static void interp_build_verts(float t) {
     uint32_t i, lo = 0;
     int staticKind = 0;
     static unsigned forFrame = ~0u;
+    int plan=getenv("BT3_INTERP_CACHE_OFF")==NULL && interp_plan_reserve();
+    int verify=0;
+    if(plan && sInterpPlanFrame==gGsFrame && sInterpPlanVerts==gsVertCount && sInterpPlanPrims==sInterpPrimCount) {
+        interp_plan_apply(t);
+        if(!getenv("BT4_RENDER_TEST") || !getenv("BT4_INTERP_CACHE_VERIFY"))return;
+        if(gsVertCount>sInterpPlanCheckCap) {
+            void *p=realloc(sInterpPlanCheck,gsVertCount*sizeof(Vtx));
+            if(p){sInterpPlanCheck=p;sInterpPlanCheckCap=gsVertCount;}
+        }
+        if(sInterpPlanCheckCap>=gsVertCount){memcpy(sInterpPlanCheck,sInterpBlendVerts,gsVertCount*sizeof(Vtx));verify=1;}
+    }
+    sInterpPlanFrame=~0u;sInterpPlanBuilding=plan;
+    if(plan && sInterpPrimCount)memset(sInterpPlanMode,0,sInterpPrimCount);
 
     if (forFrame != gGsFrame) {
         forFrame = gGsFrame;
@@ -5487,6 +5931,10 @@ static void interp_build_verts(float t) {
                     bestD += fabsf(pv[k].x - cv[k].x) + fabsf(pv[k].y - cv[k].y);
                 }
                 if (bestD != 0.0f) {
+                    if(plan) {
+                        sInterpPlanMode[i+r]=1;
+                        for(k=0;k<nv;k++)sInterpPlanPoint[c->first+k]=(InterpEndpoint){pv[k].x,pv[k].y,pv[k].z};
+                    }
                     for (k = 0; k < nv; k++) {
                         ov[k].x = pv[k].x + (cv[k].x - pv[k].x) * t;
                         ov[k].y = pv[k].y + (cv[k].y - pv[k].y) * t;
@@ -5509,6 +5957,22 @@ static void interp_build_verts(float t) {
         i = end;
         lo = pEnd;
     }
+    sInterpPlanBuilding=0;
+    if(plan){sInterpPlanFrame=gGsFrame;sInterpPlanVerts=gsVertCount;sInterpPlanPrims=sInterpPrimCount;}
+    if(verify) {
+        int equal=memcmp(sInterpPlanCheck,sInterpBlendVerts,gsVertCount*sizeof(Vtx))==0;
+        if(!equal || gGsFrame%30==0)fprintf(stderr,"interp cache verify: frame=%u vertices=%u equal=%d\n",gGsFrame,gsVertCount,equal);
+        if(!equal){
+            for(uint32_t j=0;j<gsVertCount;j++)if(memcmp(&sInterpPlanCheck[j],&sInterpBlendVerts[j],sizeof(Vtx))){
+                Vtx *a=&sInterpPlanCheck[j],*b=&sInterpBlendVerts[j];
+                fprintf(stderr,"interp cache mismatch vertex=%u fast=%.9g,%.9g,%.9g reference=%.9g,%.9g,%.9g time=%.9g\n",j,a->x,a->y,a->z,b->x,b->y,b->z,t);
+                for(uint32_t z=0;z<sInterpPrimCount;z++)if(j>=sInterpPrims[z].first && j<sInterpPrims[z].first+sInterpPrims[z].tris*3)fprintf(stderr,"  piece=%u view=%u mode=%u current=%.9g,%.9g endpoint=%.9g,%.9g\n",z,sInterpPrims[z].view,sInterpPlanMode[z],gsVerts[j].x,gsVerts[j].y,sInterpPlanPoint[j].x,sInterpPlanPoint[j].y);
+                break;
+            }
+            exit(97); /* Test-only failure, without an assertion dialog. */
+        }
+    }
+
 }
 
 static void interp_remember(void) {
@@ -5549,14 +6013,15 @@ static void interp_present_log(char kind) {
 }
 
 /* How many pictures a tick is shown as: 1 = the game's own (30 a second), 2 = one in-between picture (60), 4 = three
-   (120), 8 = seven (240). The setting "interp" is 0..3. */
+   (120), 8 = seven (240). The setting "interp" is 0..4; 4 replays until the next simulation deadline, with no FPS cap. */
 static int interp_steps(void) {
-    return gsInterp <= 0 ? 1 : gsInterp == 1 ? 2 : gsInterp == 2 ? 4 : 8;
+    return gsInterp <= 0 ? 1 : gsInterp == 1 ? 2 : gsInterp == 2 ? 4 : gsInterp == 3 ? 8 : 0x7fffffff;
 }
 
 /* Changing resolution retires attachments used by every saved picture.
  * Do not replay that picture, or pair its geometry with the next resolution. */
 static void interp_scale_changed(void) {
+    sInterpPlanFrame=~0u;
     sInterpNext = 0;
     sInterpRepeat = 0;
     sInterpPrevCount = 0;
@@ -5588,7 +6053,9 @@ static void interp_counts_restore(void) {
    takes, smoothed; sInterpCap: the most pictures a 33 ms tick may have now (8, 4, 2 or 1). */
 static uint64_t sInterpCostNs;
 static void interp_forget(void) {
+    sInterpPlanFrame=~0u;
     sInterpNext = sInterpPrevCount = sInterpPrevPrimCount = sInterpPrevVertCount = 0;
+    sInterpRepeat = 0;
     sInterpHaveCam = sInterpHaveD = sInterpHaveDt = 0;
     sInterpViewCount = 0;
     sInterpViewLoaded = -1;
@@ -5612,6 +6079,9 @@ static void interp_cost(uint64_t ns) {
         ns = 100000000ull;
     }
     sInterpCostNs = sInterpCostNs == 0 ? ns : (sInterpCostNs * 7 + ns) / 8;
+    if (gsInterp == 4) {
+        return; /* Deadline-driven presentation never selects a fixed FPS cap. */
+    }
     if (getenv("BT3_INTERP_NOCAP") != NULL) {
         return;
     }
@@ -5650,7 +6120,8 @@ static void interp_show(int step) {
     if (step < sInterpSteps) {
         Vu0Uniform *real = gsVuUni;
         Vtx *realVerts = gsVerts;
-        float t = getenv("BT3_INTERP_T") != NULL ? (float)atof(getenv("BT3_INTERP_T")) : (float)step / (float)sInterpSteps;
+        float t = getenv("BT3_INTERP_T") != NULL ? (float)atof(getenv("BT3_INTERP_T")) :
+            sInterpUnlimited ? GsPresent_UnlimitedTime(gpu_now(),sInterpClockStarted,sInterpTickNs) : (float)step / (float)sInterpSteps;
 
         if (step > 1) {
             interp_build(t, 0); /* (the first was built to decide whether the tick can be blended at all) */
@@ -5730,22 +6201,34 @@ void GsGpu_InterpHurry(int on) { /* (1 from the game's thread; 0 by the render t
                                     the list it is running, not one that comes after it) */
     __atomic_store_n(&sInterpHurry, on, __ATOMIC_RELEASE);
 }
+void GsGpu_InterpPreempt(void) {
+    /* Immediate GS calls need the same resources as replay. Unlimited extra
+       pictures must yield to those calls instead of extending a game tick. */
+    if (!Gs_RenderThreaded()) {
+        GsGpu_InterpPump(0, 1);
+    } else if (__atomic_load_n(&sInterpUnlimited,__ATOMIC_ACQUIRE)) {
+        GsGpu_InterpHurry(1);
+    }
+}
 void GsGpu_InterpRun(void) {
     extern void PortInput_Pump(void); /* gs_input.c: the window's events (the window is this thread's) */
     while (sInterpNext != 0 && sBackend != NULL) {
         uint64_t due = interp_due(), now;
-        if (getenv("BT3_UNCAPPED") == NULL) {
+        if (!sInterpUnlimited && getenv("BT3_UNCAPPED") == NULL) {
             while ((now = gpu_now()) < due && !__atomic_load_n(&sInterpHurry, __ATOMIC_ACQUIRE)) {
                 SDL_DelayPrecise(due - now < 1000000ull ? due - now : 1000000ull); /* (a millisecond at a time: a hurry is seen) */
                 PortInput_Pump();
             }
         }
-        if (__atomic_load_n(&sInterpHurry, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&sInterpHurry, __ATOMIC_ACQUIRE) ||
+            (sInterpUnlimited && GsPresent_UnlimitedDone(gpu_now(),sInterpClockStarted,sInterpTickNs,sInterpBlendTook,0))) {
             sInterpNext = sInterpSteps; /* the game is back with its next tick: what is left is dropped, but the real picture */
         }
+        uint64_t replayBegan=gpu_now();
         if (!interp_show_next()) {
             break;
         }
+        if(sInterpUnlimited)sInterpBlendTook=gpu_now()-replayBegan;
     }
     __atomic_store_n(&sInterpHurry, 0, __ATOMIC_RELEASE);
 }
@@ -5768,9 +6251,17 @@ void GsGpu_InterpPump(int ahead_ms, int all) {
     while (sInterpNext != 0) {
         uint64_t due = interp_due(), now = gpu_now();
 
+        if (sInterpUnlimited && !all) {
+            extern int Port_VBlankUsLeft(void);
+            uint64_t left = (uint64_t)Port_VBlankUsLeft() * 1000ull;
+            /* The same thread also advances input, sound and online play.
+               Never spend their next vertical blank on extra presentation. */
+            if (ahead_ms < 0 && left < sInterpBlendTook * 2 + 700000ull) return;
+            if (GsPresent_UnlimitedDone(now,sInterpClockStarted,sInterpTickNs,sInterpBlendTook,0)) all = 1;
+        }
         if (all) {
             sInterpNext = sInterpSteps;
-        } else if (getenv("BT3_UNCAPPED") == NULL) {
+        } else if (!sInterpUnlimited && getenv("BT3_UNCAPPED") == NULL) {
             if (ahead_ms < 0) {
                 /* before a vertical blank: only a picture that is shown and done with before the blank is due,
                    so that the blank (the game's clock: input, sound) is never made late */
@@ -5786,9 +6277,12 @@ void GsGpu_InterpPump(int ahead_ms, int all) {
                 SDL_DelayPrecise(due - now);
             }
         }
+        uint64_t replayBegan=gpu_now();
         if (!interp_show_next()) {
             return;
         }
+        if(sInterpUnlimited)sInterpBlendTook=gpu_now()-replayBegan;
+        if (sInterpUnlimited && ahead_ms >= 0 && !all) return;
     }
 }
 
@@ -5854,6 +6348,7 @@ static void skip_decide(void) {
 }
 
 void GsGpu_FrameEnd(void) {
+    if(sBackend)tag_movie_idle();
     if(Port_TagBattleRenderActive()){
         static int reported;
         if(!reported&&getenv("BT4_RENDER_TEST")&&getenv("BT4_TAG_RENDER_AUDIT")){
@@ -5872,8 +6367,7 @@ void GsGpu_FrameEnd(void) {
         if (sInterpNext != 0) {
             GsGpu_InterpPump(0, 1);
         }
-        sInterpPrevCount = 0;
-        sInterpPrevPrimCount = 0;
+        interp_forget();
         gsVertCount = gsVuVertCount = gsVuIdxCount = gsVuUniCount = gsDrawCount = 0;
         skip_decide();
         return;
@@ -5893,8 +6387,12 @@ void GsGpu_FrameEnd(void) {
         }
         if (gsInterp < 0) {
             /* An explicit native-30 choice is not an obsolete profile. */
-            gsInterp = getenv("BT3_INTERP") != NULL ? atoi(getenv("BT3_INTERP")) : Port_Setting("interp", 1);
-            gsInterp = gsInterp < 0 ? 0 : gsInterp > 3 ? 3 : gsInterp;
+            gsInterp = getenv("BT3_INTERP") != NULL ? atoi(getenv("BT3_INTERP")) : Port_Setting("interp", 4);
+            gsInterp = gsInterp < 0 ? 0 : gsInterp > 4 ? 4 : gsInterp;
+        }
+        /* History recorded before Smooth Motion was disabled is too old to blend. */
+        if (gsInterp == 0 && (sInterpPrevCount || sInterpPrevPrimCount || sInterpNext)) {
+            interp_forget();
         }
         /* Allocate the interpolation history only when it is actually enabled,
            including when enabled later from F1. Native rendering needs none. */
@@ -5927,12 +6425,21 @@ void GsGpu_FrameEnd(void) {
             unsigned blanks = gPortVBlanks - sInterpLastBlank;
             sInterpLastBlank = gPortVBlanks;
             blanks = blanks < 1 ? 1 : blanks > 2 ? 2 : blanks;
-            sInterpSteps = (interp_steps() < sInterpCap ? interp_steps() : sInterpCap) * (int)blanks / 2;
+            __atomic_store_n(&sInterpUnlimited,gsInterp == 4,__ATOMIC_RELEASE);
+            sInterpSteps = sInterpUnlimited ? 0x7fffffff :
+                (interp_steps() < sInterpCap ? interp_steps() : sInterpCap) * (int)blanks / 2;
+            if (!getenv("BT4_RENDER_TEST") && sWindow &&
+                (SDL_GetWindowFlags(sWindow) & (SDL_WINDOW_HIDDEN|SDL_WINDOW_MINIMIZED))) {
+                sInterpSteps=1; /* Nothing visible needs extra presentation; simulation continues normally. */
+            }
             sInterpTickNs = (uint64_t)blanks * Port_BlankNs();
         }
         if (gsInterp > 0) {
             interp_signatures(sInterpSig);
             sInterpPrimCount = interp_prims(sInterpPrims);
+            /* Each recorded list owns a plan, even when two lists share the
+               profiling frame number (for example during scene transitions). */
+            sInterpPlanFrame = ~0u;
         }
         if (gsInterp > 0 && sInterpSteps > 1 && interp_build(getenv("BT3_INTERP_T") != NULL ? (float)atof(getenv("BT3_INTERP_T")) : 1.0f / (float)sInterpSteps, 1)) {
             uint64_t before;
@@ -5949,11 +6456,12 @@ void GsGpu_FrameEnd(void) {
                 sInterpSaved.tdraws[i] = gsTargets[i].draws;
             }
             before = gpu_now();
+            sInterpClockStarted = before;
             sInterpRepeat = 0; /* (a blendable tick: its pictures are blends) */
             interp_show(1); /* the first in-between picture; the others and the real one follow (GsGpu_InterpPump) */
             sInterpBlendShown = gpu_now();
             sInterpBlendTook = sInterpBlendShown - before;
-            if (sInterpBlendTook > 4000000ull) {
+            if (!sInterpUnlimited && sInterpBlendTook > 4000000ull) {
                 sInterpBlendTook = 4000000ull;
             }
             sInterpNext = 2;
@@ -5994,6 +6502,7 @@ void GsGpu_FrameEnd(void) {
                 }
             }
             t1 = gpu_now();
+            sInterpClockStarted = t1;
             sBackend->frameEnd();
             interp_cost(gpu_now() - t1);
             interp_present_log('S');
@@ -6002,7 +6511,7 @@ void GsGpu_FrameEnd(void) {
             menu_labels_apply();
             if (repeat && !resized) {
                 sInterpBlendShown = gpu_now();
-                sInterpBlendTook = sInterpBlendShown - t1 < 4000000ull ? sInterpBlendShown - t1 : 4000000ull;
+                sInterpBlendTook = sInterpUnlimited || sInterpBlendShown - t1 < 4000000ull ? sInterpBlendShown - t1 : 4000000ull;
                 sInterpRepeat = 1;
                 sInterpNext = 2;
             }
