@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef PORT
+#include <stdlib.h>
+#endif
 #include "menu/menu_d.h"
 #include "sys/pad.h"
 #include "menu/port_screen.h"
@@ -22,11 +25,19 @@ extern int PortTbo_TextIdLiteral(const char *text, int kind);
 extern f32 sinf(f32 x);
 extern void Port_GsMarker(int effect);
 extern int Port_MenuPart(int part);
+extern s32 ChrTbl_WrapCostume(s32 chara, s32 *costume);
+/* battle/view_a_d.c: the model of the side that is choosing, live in its panel */
+extern s32 SelView_On(void);
+extern s32 SelView_Ready(s32 chara, s32 costume);
+extern void SelView_Want(s32 chara, s32 costume, s32 mayStart);
+extern void SelView_Draw(f32 sx0, f32 sy0, f32 sx1, f32 sy1, f32 wide, f32 yaw, f32 zoom, f32 dy);
 
 static s32 sNsCols = 12; /* the columns the grid was last drawn with (the cursor's moves follow them) */
 static s32 sNsFrames;
 static CharSel *sNsScreen;           /* the screen the marks below are for */
 static s32 sNsHasFace[CHARSEL_SIDES]; /* a portrait was loaded once: until the next one is, it stays up */
+static f32 sNsYaw = 3.14159265f;      /* the live model's turn (it turns slowly, the right stick turns it) */
+static f32 sNsZoom = 0.62f, sNsDy = 0.0f; /* its size against the full viewer's, and how far down (BT4_SEL3D) */
 
 /* The screen is ours: the new menus are on and both sides are on the grid or its forms (or done). */
 s32 NuiSel_Active(void) {
@@ -90,6 +101,51 @@ static void NuiSel_Frame(f32 x0, f32 y0, f32 x1, f32 y1, f32 e, u32 c) {
     Ps_Rect(x1, y0, x1 + ex, y1, c, c);
 }
 
+/* The character a side shows (its form, once chosen what it picked), -1 for none that has a model (random, a
+   marker); its costume, wrapped to the character's count, in *costume and the count returned in *count. */
+static s32 NuiSel_ModelOf(s32 n, s32 *costume, s32 *count) {
+    CharSelSide *side = gCharSel->side[n];
+    s32 chara = side->state == CHARSEL_ST_DONE ? side->picked : side->chara, c = side->colorPlate;
+    *costume = 0;
+    *count = 0;
+    if (chara < 0 || (chara >= MCHR_RANDOM && chara <= MCHR_EMPTY) || chara >= 250) return -1;
+    *count = ChrTbl_WrapCostume(chara, &c);
+    *costume = c;
+    return chara;
+}
+
+/* The side that is choosing (whose panel is the wide one with the model). */
+static s32 NuiSel_Chooser(void) {
+    return gCharSel->players != 1 ? gCharSel->turn : (gCharSel->side[0]->state == CHARSEL_ST_DONE ? 1 : 0);
+}
+
+/* Once a frame, before the loads (menu_c_e.c): the model the choosing side's panel wants. `mayStart`: nothing else
+   is being read (a model is asked for only then). */
+void NuiSel_Step(s32 mayStart) {
+    static s32 tuned;
+    s32 chara = -1, costume = 0, count, n;
+    if (!SelView_On()) return;
+    if (!tuned) {
+        const char *e = getenv("BT4_SEL3D"); /* "zoom,dy": the model's size and height in the panel */
+        tuned = 1;
+        if (e != NULL) {
+            sNsZoom = (f32)atof(e);
+            while (*e && *e != ',') e++;
+            if (*e == ',') sNsDy = (f32)atof(e + 1);
+            if (sNsZoom <= 0.05f) sNsZoom = 0.62f;
+        }
+    }
+    if (NuiSel_Active()) {
+        n = NuiSel_Chooser();
+        chara = NuiSel_ModelOf(n, &costume, &count);
+        sNsYaw += 0.006f;
+        { f32 x = gPad[0].gameRight[0]; if (x > 0.15f || x < -0.15f) sNsYaw += x * 0.08f; }
+        if (sNsYaw > 6.2831853f) sNsYaw -= 6.2831853f;
+        if (sNsYaw < 0.0f) sNsYaw += 6.2831853f;
+    }
+    SelView_Want(chara, costume, mayStart);
+}
+
 /* A side's panel: frame, tone, a speed line, the portrait standing on the name plate, the plate. */
 static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
     static const char *const who[3][2] = {{"PLAYER 1", "RIVAL"}, {"JUGADOR 1", "RIVAL"}, {"JOGADOR 1", "RIVAL"}};
@@ -104,6 +160,30 @@ static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
         Ps_Quad(a, iy1 - plate - 40.0f, a, iy1 - plate - 40.0f + t, b, iy0 + 60.0f, b, iy0 + 60.0f + t, ink, ink, ink, ink);
     }
     if (side->flags & CHARSEL_SIDE_FACE_READY) sNsHasFace[n] = 1;
+    if (n == NuiSel_Chooser() && SelView_On()) {
+        s32 costume, count, chara = NuiSel_ModelOf(n, &costume, &count);
+        if (chara >= 0 && SelView_Ready(chara, costume)) {
+            static const char *const suit[3] = {"OUTFIT", "TRAJE", "TRAJE"};
+            char tag[32];
+            s32 k = 0, j;
+            f32 wide = (Ps_X(512.0f) - Ps_X(0.0f)) / 512.0f;
+            SelView_Draw(Ps_X(ix0), Ps_Y(iy0), Ps_X(ix1), Ps_Y(iy1 - plate), wide, sNsYaw, sNsZoom, sNsDy);
+            Port_GsMarker(0x19); /* (the 2D after it: placed already, as above) */
+            if (count > 1) { /* which costume, and how to change it */
+                for (j = 0; suit[Nui_Lang()][j]; j++) tag[k++] = suit[Nui_Lang()][j];
+                tag[k++] = ' ';
+                tag[k++] = (char)('1' + costume % 10);
+                tag[k++] = '/';
+                tag[k++] = (char)('0' + count % 10);
+                tag[k++] = ' ';
+                tag[k++] = ' ';
+                tag[k++] = 'L'; tag[k++] = '1'; tag[k++] = ' '; tag[k++] = '/'; tag[k++] = ' '; tag[k++] = 'R'; tag[k++] = '1';
+                tag[k] = 0;
+                Nui_Text(tag, n ? ix1 - 7.0f : ix0 + 7.0f, iy0 + 14.0f, 6.0f, ix1 - ix0 - 14.0f, n ? 2 : 0, NUI_INK, 0x80);
+            }
+            goto plate;
+        }
+    }
     if (sNsHasFace[n] && gCharSel->faceRes[n] != NULL) {
         s32 ready = (side->flags & CHARSEL_SIDE_FACE_READY) != 0;
         void *face = gCharSel->faceRes[n];
@@ -119,6 +199,7 @@ static void NuiSel_Panel(s32 n, f32 x0, f32 y0, f32 x1, f32 y1) {
                        ready ? 0x80 : 0x50); /* (the one before, fainter, while the new one loads) */
         }
     }
+plate:
     /* the plate: paper for the first player, red for the other */
     Ps_Rect(ix0, iy1 - plate, ix1, iy1 - plate + e, ink, ink);
     Ps_Rect(ix0, iy1 - plate + e, ix1, iy1, n ? NUI_RED : NUI_PAPER, n ? NUI_RED : NUI_PAPER);
@@ -192,7 +273,7 @@ void NuiSel_Draw(void) {
         sNsScreen = gCharSel;
         sNsHasFace[0] = sNsHasFace[1] = 0;
     }
-    fs = gCharSel->players != 1 ? gCharSel->turn : (gCharSel->side[0]->state == CHARSEL_ST_DONE ? 1 : 0);
+    fs = NuiSel_Chooser();
     t = 0.5f + 0.5f * sinf((f32)sNsFrames * 0.15f);
     Port_MenuPage(52); /* (as the other new menus: the page in the middle, the paper across the window) */
     Port_GsMarker(0x19); /* the game's textures drawn here (chips, portraits) are placed already: the renderer's
@@ -208,10 +289,18 @@ void NuiSel_Draw(void) {
 
     /* the panels and the grid between them */
     pw = 104.0f - L * 0.35f; /* (narrower than at first: the faces bigger) */
-    NuiSel_Panel(0, L + 14.0f, gy0, L + 14.0f + pw, gy1);
-    NuiSel_Panel(1, R - 14.0f - pw, gy0, R - 14.0f, gy1);
-    gx0 = L + 14.0f + pw + 8.0f;
-    gx1 = R - 14.0f - pw - 8.0f;
+    {   /* with the live model: the choosing side's panel wide, the other's narrow */
+        f32 pw0 = pw, pw1 = pw;
+        if (SelView_On()) {
+            f32 wide = 150.0f - L * 0.5f, thin = 92.0f - L * 0.25f;
+            pw0 = fs == 0 ? wide : thin;
+            pw1 = fs == 0 ? thin : wide;
+        }
+        NuiSel_Panel(0, L + 14.0f, gy0, L + 14.0f + pw0, gy1);
+        NuiSel_Panel(1, R - 14.0f - pw1, gy0, R - 14.0f, gy1);
+        gx0 = L + 14.0f + pw0 + 8.0f;
+        gx1 = R - 14.0f - pw1 - 8.0f;
+    }
     Nui_Box(gx0, gy0, gx1, gy1, 3.0f, ink, white);
     count = NuiSel_List(0, list);
     NuiSel_Layout(gx0 + pad * PS_UNIT_X, gy0 + pad, gx1 - pad * PS_UNIT_X, gy1 - pad, count, &cols, &cw, &ch);
@@ -317,6 +406,17 @@ s32 NuiSel_Move(s32 n, s32 pad) {
     MChrCell *cells = gCharSel->cells[n];
     s32 rep = gPad[pad].gameRepeat, count, idx, to, k, cols = sNsCols, step;
     s16 list[MCHR_CELL_MAX];
+    if (NuiSel_Active() && SelView_On() && (side->state == CHARSEL_ST_GRID || side->state == CHARSEL_ST_FORM) &&
+        (gPad[pad].gamePressed & (PADG_L1 | PADG_R1))) { /* L1 / R1: the costume, seen on the model */
+        s32 costume, count;
+        if (NuiSel_ModelOf(n, &costume, &count) >= 0 && count > 1) {
+            costume += (gPad[pad].gamePressed & PADG_L1) ? count - 1 : 1;
+            side->colorPlate = costume % count;
+            Snd_PlaySe(2, 0);
+        }
+        gPad[pad].gamePressed &= ~(PADG_L1 | PADG_R1);
+        return 1;
+    }
     if (!NuiSel_Active() || side->state != CHARSEL_ST_GRID || !(rep & 0xF)) {
         return 0;
     }

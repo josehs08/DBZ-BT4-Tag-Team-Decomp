@@ -13,6 +13,10 @@
 extern s32 NuiSel_Active(void); /* menu/port_charsel.c: the new menus' character select */
 extern void NuiSel_Draw(void);
 extern s32 NuiSel_Move(s32 n, s32 pad);
+extern void NuiSel_Step(s32 mayStart);
+extern void SelView_Init(void); /* battle/view_a_d.c: the live model in the new menus' select */
+extern void SelView_Term(void);
+extern s32 SelView_Busy(void);
 #include <stdio.h>
 #include <stdlib.h>
 /* include/battle/view_a.h holds these, but pulling it in clashes with menu_d.h (MsgWin_Init); the values are
@@ -793,6 +797,12 @@ void CharSel_Init(s32 section) {
         TextBox_Init(&gCharSel->costumeBox[i], (u8 *)gCharSel->costumeText + ((u32 *)gCharSel->costumeText)[1], 7);
         TextBox_SetUnk80(&gCharSel->costumeBox[i], 1);
     }
+#ifdef PORT
+    /* the new menus: the model of the side that is choosing, live in its panel (menu/port_charsel.c) */
+    if (Nui_Enabled() && getenv("BT4_SEL3D_OFF") == NULL) {
+        SelView_Init();
+    }
+#endif
 }
 
 /* Frees the screen: the windows, the movies, the picture buffers and the work area. */
@@ -802,6 +812,7 @@ void CharSel_Term(void) {
 #ifdef PORT
     gUiNameIdx = -1; /* drop the port's name overlays */
     gUiSongIdx = -1;
+    SelView_Term(); /* (nothing when it was not started) */
 #endif
     IconWin_Term();
     ItemHelp_Term();
@@ -2100,8 +2111,17 @@ s32 CharSel_Run(s32 section) {
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {
         Gfx_BeginFrame();
+#ifdef PORT
+        /* the live model's read and the screen's own take turns: a request of one would cancel the other's */
+        NuiSel_Step(gCharSel->faceState == CHARSEL_LOAD_IDLE && gCharSel->stageState == CHARSEL_LOAD_IDLE);
+        if (!SelView_Busy()) {
+            CharSel_UpdateFaceLoad();
+            CharSel_UpdateStageLoad();
+        }
+#else
         CharSel_UpdateFaceLoad();
         CharSel_UpdateStageLoad();
+#endif
         Pad_Update();
         Snd_Update();
         ColorFade_Update();

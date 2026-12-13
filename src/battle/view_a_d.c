@@ -461,3 +461,108 @@ void ChrView_Term(void) {
     Heap_Free(((ChrViewCommon *)gCommonRes->unk20)->stage);
     Fade_ResetAll();
 }
+
+#ifdef PORT
+/*
+ * PC only: the viewer inside the new menus' character select (src/menu/port_charsel.c): the model of the side that
+ * is choosing, in its panel. The same viewer as the character reference's, with the camera's picture moved into a
+ * box of the screen (its centre and scissor, as the battle's split screen does) and turned by the screen, not the
+ * pad. Its memory does not fit beside the select's in the game's heap: the heap hands what it cannot hold to the
+ * port's region while the viewer is up (Heap_SetSpill, src/sys/heap.c).
+ */
+extern void Heap_SetSpill(s32 on);
+extern s32 Job_Run(void);
+static s32 sSelViewOn, sSelViewWant = -1, sSelViewAsked = -1;
+
+void SelView_Init(void) {
+    Heap_SetSpill(1);
+    ChrView_Init();
+    OrbitCam_SetPadLocked(1);
+    sSelViewOn = 1;
+    sSelViewWant = sSelViewAsked = -1;
+}
+
+/* ChrView_Term without stopping the sound (the select's music goes on into the next screen). */
+void SelView_Term(void) {
+    s32 i;
+    if (!sSelViewOn) return;
+    sSelViewOn = 0;
+    if (ChrView_IsLoading() == 1) ChrView_CancelLoad();
+    for (i = 0; i < CHRVIEW_SLOT_COUNT; i++) {
+        Heap_Free(gChrView->slot[i].file[0].buf);
+    }
+    Heap_Free(gChrView);
+    gChrView = NULL;
+    File_CancelRequests();
+    Job_Clear();
+    BtlObj_Term();
+    for (i = 0; i < CHRVIEW_SLOT_COUNT; i++) {
+        if (sBt4ViewerMotion[i] != NULL) Heap_Free(sBt4ViewerMotion[i]);
+        sBt4ViewerMotion[i] = NULL;
+    }
+    OrbitCam_Term();
+    StgFx_Term();
+    BtlStage_Term();
+    BtlScene_Term();
+    Ot_Term();
+    Heap_Free(((ChrViewCommon *)gCommonRes->unk20)->stage);
+    Fade_ResetAll();
+    Heap_SetSpill(0);
+}
+
+s32 SelView_On(void) {
+    return sSelViewOn;
+}
+
+/* 1 while a model is being read (the select's own loads wait: a new request would cancel it). */
+s32 SelView_Busy(void) {
+    return sSelViewOn && ChrView_IsLoading() == 1;
+}
+
+s32 SelView_Visible(void) {
+    return sSelViewOn && ChrView_IsVisible();
+}
+
+/* 1 when the model on screen is this one (asked for, read and shown). */
+s32 SelView_Ready(s32 chara, s32 costume) {
+    return sSelViewOn && ChrView_IsVisible() && ChrView_IsLoading() != 1 &&
+           sSelViewAsked == (chara << 4 | (costume & 15));
+}
+
+/* The model wanted (chara < 0: none); it is asked for once nothing else is being read (mayStart). */
+void SelView_Want(s32 chara, s32 costume, s32 mayStart) {
+    if (!sSelViewOn) return;
+    sSelViewWant = chara < 0 ? -1 : chara << 4 | (costume & 15);
+    Job_Run(); /* (the viewer's read: its job sets "loading" only once it runs) */
+    if (ChrView_IsLoading() == 1) {
+        return;
+    }
+    if (sSelViewWant != sSelViewAsked && sSelViewWant >= 0 && mayStart) {
+        sSelViewAsked = sSelViewWant;
+        ChrView_Show(sSelViewWant >> 4, sSelViewWant & 15, 0);
+        Job_Run(); /* (its first step now: "loading" from this frame on, the select's own reads wait) */
+    }
+}
+
+/* Draws the model into the box sx0..sx1, sy0..sy1 of the screen (512 x 448), its height `zoom` of the full
+   viewer's, across `wide` (the page's width over the screen's: the screen is stretched to the window), turned to
+   `yaw`. The scissor is the whole screen again afterwards. */
+void SelView_Draw(f32 sx0, f32 sy0, f32 sx1, f32 sy1, f32 wide, f32 yaw, f32 zoom, f32 dy) {
+    View *v;
+    Vec4 size;
+    if (!sSelViewOn || !ChrView_IsVisible() || gOrbitCam == NULL) return;
+    v = &gOrbitCam->view;
+    size.x = 2047.0f; size.y = 2047.0f; size.z = 0.1f; size.w = 16777215.0f;
+    View_SetProjection(v, &size, 433.0f * zoom, wide, 1.1666667f, 2048.0f + ((sx0 + sx1) * 0.5f - 256.0f),
+                       2048.0f + ((sy0 + sy1) * 0.5f - 224.0f) + dy, 1.0f, 10877000.0f, 0.3f, 65536.0f, 1.0f);
+    v->scissorX0 = (s32)sx0;
+    v->scissorX1 = (s32)sx1;
+    v->scissorY0 = (s32)sy0;
+    v->scissorY1 = (s32)sy1;
+    gOrbitCam->angles.y = yaw;
+    gChrView->stageOn = 0; /* (no backdrop: the panel is behind it) */
+    ChrView_Update();
+    v->scissorX0 = 0; v->scissorX1 = 511; v->scissorY0 = 0; v->scissorY1 = 447;
+    View_Apply(v, 1);
+}
+#endif
