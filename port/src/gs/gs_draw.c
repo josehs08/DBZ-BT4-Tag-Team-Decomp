@@ -886,9 +886,11 @@ static GsTex tbo_texture(uint32_t id) {
             }
             a = (imageAlpha * 128 + 127) / 255; /* the GS's alpha: 0x80 is opaque */
             px[y * w + x] = (uint32_t)c[0] | ((uint32_t)c[1] << 8) | ((uint32_t)c[2] << 16) | (a << 24);
-            if (renderArt) { /* the new menus draw their pictures in ink: grey, with more contrast */
-                float g = ((float)c[0] * 0.3f + (float)c[1] * 0.59f + (float)c[2] * 0.11f - 128.0f) * 1.6f + 128.0f;
-                uint32_t v = g < 0.0f ? 0u : g > 255.0f ? 255u : (uint32_t)(g * 1.05f > 255.0f ? 255.0f : g * 1.05f);
+            if (renderArt) { /* the new menus draw their pictures in ink: grey, the shadows lifted (dark clothes kept
+                                grey, not a black blot) and a little more contrast in the middle */
+                float g = powf(((float)c[0] * 0.3f + (float)c[1] * 0.59f + (float)c[2] * 0.11f) / 255.0f, 0.65f);
+                g = ((g - 0.55f) * 1.15f + 0.55f) * 255.0f;
+                uint32_t v = g < 0.0f ? 0u : g > 255.0f ? 255u : (uint32_t)g;
                 px[y * w + x] = v | (v << 8) | (v << 16) | (a << 24);
             }
             /* the window: its inside is bands of two teals, which fall anywhere under the lines at the sizes it is

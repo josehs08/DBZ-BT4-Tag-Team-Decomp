@@ -762,9 +762,9 @@ static const char *const sNmLine[3][12] = {
 static const char *const sNmShout[3][12] = { /* the caption of the panel, by item */
     {"KAMEHAMEHA!", "TO THE LIMIT!", "TOURNAMENT!", "FIGHT!", "ONLINE!", "POWER UP!", "TRAINING!", "RECORDS!",
      "PROFILES!", "SETTINGS", "ARISE, SHENRON!", "ONLINE!"},
-    {"\xC2\xA1KAMEHAMEHA!", "\xC2\xA1AL L\xC3\x8DMITE!", "\xC2\xA1AL TORNEO!", "\xC2\xA1A PELEAR!", "\xC2\xA1EN L\xC3\x8DNEA!",
-     "\xC2\xA1M\xC3\x81S FUERTE!", "\xC2\xA1A ENTRENAR!", "\xC2\xA1R\xC3\x89" "CORDS!", "\xC2\xA1PERFILES!", "AJUSTES",
-     "\xC2\xA1SAL, SHENLONG!", "\xC2\xA1EN L\xC3\x8DNEA!"},
+    {"\xC2\xA1KAMEHAMEHA!", "\xC2\xA1" "AL L\xC3\x8DMITE!", "\xC2\xA1" "AL TORNEO!", "\xC2\xA1" "A PELEAR!", "\xC2\xA1" "EN L\xC3\x8DNEA!",
+     "\xC2\xA1M\xC3\x81S FUERTE!", "\xC2\xA1" "A ENTRENAR!", "\xC2\xA1R\xC3\x89" "CORDS!", "\xC2\xA1PERFILES!", "AJUSTES",
+     "\xC2\xA1SAL, SHENLONG!", "\xC2\xA1" "EN L\xC3\x8DNEA!"},
     {"KAMEHAMEHA!", "AO LIMITE!", "AO TORNEIO!", "LUTEM!", "ONLINE!", "MAIS FORTE!", "TREINAR!", "RECORDES!",
      "PERFIS!", "AJUSTES", "APARE\xC3\x87" "A, SHENLONG!", "ONLINE!"},
 };
@@ -869,7 +869,7 @@ static s32 MainMenu_NativeRun(void) {
         /* the heading, the dragon balls of the save (red: found) */
         Nui_Heading(sNmWords[lang][0], NULL);
         {
-            f32 bx = x0 + 212.0f;
+            f32 bx = Nui_X0() + Nui_ColW() - 6.0f;
             for (i = 6; i >= 0; i--) { /* (right to left) */
                 s32 lit = (gSaveData->unlockFlags >> i) & 1;
                 Ps_Disc(bx, 56.0f, 4.0f, NUI_INK, NUI_INK);

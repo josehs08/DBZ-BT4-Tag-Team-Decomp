@@ -23,6 +23,7 @@ void Nui_Upper(char *dst, const char *src, s32 size);
 f32 Nui_Text(const char *str, f32 x, f32 base, f32 cap, f32 width, s32 align, u32 color, s32 alpha);
 f32 Nui_X0(void);    /* the list's left edge on the page */
 f32 Nui_Right(void); /* the page's right edge */
+f32 Nui_ColW(void);  /* the left column's width (wider on a wide window) */
 void Nui_Ground(s32 frames);
 f32 Nui_Shout(const char *str, f32 x, f32 base, f32 cap, f32 width, s32 align, u32 color, s32 alpha); /* display face; align 1 centred */
 void Nui_Box(f32 x0, f32 y0, f32 x1, f32 y1, f32 edge, u32 ink, u32 fill);

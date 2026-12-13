@@ -149,13 +149,13 @@ static s32 DuelMenu_NativeRun(void) {
         slide = (1.0f - in) * -30.0f;
         Nui_Ground(frames);
         {   /* the panel on the right with the duel's picture (renders/main_3.png, as on the main menu) */
-            static const char *const shout[3] = {"FIGHT!", "\xC2\xA1A PELEAR!", "LUTEM!"};
+            static const char *const shout[3] = {"FIGHT!", "\xC2\xA1" "A PELEAR!", "LUTEM!"};
             f32 a = frames < 20 ? (f32)frames / 20.0f : 1.0f;
             Nui_Panel(TBO_RENDER_BASE + 3, Port_MenuRenderSize(3), shout[lang], a, (s32)(128.0f * a));
         }
         Nui_Heading(sDnTitle[lang], crumb);
         for (i = 0; i < 3 && level > 0; i++) { /* (the steps: a dot per level, the current one red) */
-            f32 dx = Nui_X0() + 212.0f - 10.0f * (f32)(2 - i);
+            f32 dx = Nui_X0() + Nui_ColW() - 6.0f - 10.0f * (f32)(2 - i);
             Ps_Disc(dx, 56.0f, 4.0f, NUI_INK, NUI_INK);
             Ps_Disc(dx, 56.0f, 2.8f, i <= level ? NUI_RED : NUI_PAPER, i <= level ? NUI_RED : NUI_PAPER);
         }

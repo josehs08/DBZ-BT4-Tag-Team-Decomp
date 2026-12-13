@@ -45,16 +45,19 @@ void Nui_Upper(char *dst, const char *src, s32 size) {
     dst[n] = 0;
 }
 
+/* (These screens' page is already 4:3 in the middle of the window (Ps_PageSet), so their letters keep their shape
+   as they are: Ps_Line's narrowing for the stretched online pages is undone here, or at 16:9 they came out at 3/4 of
+   their width.) */
 /* A line of letters, filled flat (no outline), its pen at x, its baseline at `base`, capitals `cap` units high,
    squeezed to `width` when wider (0: no limit); align 0 left, 2 right. Returns its width. */
 f32 Nui_Text(const char *str, f32 x, f32 base, f32 cap, f32 width, s32 align, u32 color, s32 alpha) {
     s32 id = str[0] ? PortTbo_TextIdLiteral(str, 0) : -1;
     f32 fit = 1.0f, w;
     if (id < 0) return 0.0f;
-    w = (f32)PortTbo_TextInfo(id, 0) / 1000.0f * cap * PS_UNIT_X * Port_MenuTextNarrow();
+    w = (f32)PortTbo_TextInfo(id, 0) / 1000.0f * cap * PS_UNIT_X;
     if (width > 0.0f && w > width) { fit = width / w; w = width; }
     if (align == 2) x -= w;
-    Ps_Line(id, x, base, cap, fit, color, color, color, 1, alpha);
+    Ps_Line(id, x, base, cap, fit / Port_MenuTextNarrow(), color, color, color, 1, alpha);
     return w;
 }
 
@@ -66,16 +69,22 @@ f32 Nui_Right(void) {
     return 512.0f - Ps_Left();
 }
 
+/* The left column's width (list, heading, balloon): 215 units on a 4:3 window, wider on a wider one so that the
+   panel does not take two thirds of a 16:9 screen. */
+f32 Nui_ColW(void) {
+    return 215.0f - Ps_Left() * 0.9f;
+}
+
 /* A line in the display face (Bangers, fonts.tsv use 8; kind 3 of gs/tbo_text.c), as Nui_Text. */
 f32 Nui_Shout(const char *str, f32 x, f32 base, f32 cap, f32 width, s32 align, u32 color, s32 alpha) {
     s32 id = str[0] ? PortTbo_TextIdLiteral(str, 3) : -1;
     f32 fit = 1.0f, w;
     if (id < 0) return Nui_Text(str, x, base, cap, width, align, color, alpha); /* (no display face: the menu's) */
-    w = (f32)PortTbo_TextInfo(id, 0) / 1000.0f * cap * PS_UNIT_X * Port_MenuTextNarrow();
+    w = (f32)PortTbo_TextInfo(id, 0) / 1000.0f * cap * PS_UNIT_X;
     if (width > 0.0f && w > width) { fit = width / w; w = width; }
     if (align == 2) x -= w;
     else if (align == 1) x -= w * 0.5f;
-    Ps_Line(id, x, base, cap, fit, color, color, color, 1, alpha);
+    Ps_Line(id, x, base, cap, fit / Port_MenuTextNarrow(), color, color, color, 1, alpha);
     return w;
 }
 
@@ -127,7 +136,7 @@ void Nui_Ground(s32 frames) {
 /* The panel on the right: ink frame, screen tone, speed lines, the picture (renders/main_<n>.png, drawn in ink by
    gs_draw.c) cut at the frame, and a red caption box at its top right (NULL: none). t (0..1) brings the picture in. */
 void Nui_Panel(s32 pic, s32 size, const char *caption, f32 t, s32 alpha) {
-    f32 x0 = Ps_Left() + 250.0f, y0 = 14.0f, x1 = Nui_Right() - 14.0f, y1 = 434.0f, e = 3.0f;
+    f32 x0 = Nui_X0() + Nui_ColW() + 15.0f, y0 = 14.0f, x1 = Nui_Right() - 14.0f, y1 = 434.0f, e = 3.0f;
     f32 ix0 = x0 + e * PS_UNIT_X, iy0 = y0 + e, ix1 = x1 - e * PS_UNIT_X, iy1 = y1 - e, cx = (ix0 + ix1) * 0.5f;
     u32 ink = NUI_INK;
     Nui_Box(x0, y0, x1, y1, e, ink, Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80));
@@ -159,7 +168,7 @@ void Nui_Panel(s32 pic, s32 size, const char *caption, f32 t, s32 alpha) {
 void Nui_Heading(const char *title, const char *crumb) {
     char upper[96];
     f32 x0 = Nui_X0(), w;
-    Nui_Shout("TENKAICHI 4", x0, 44.0f, 23.0f, 225.0f, 0, NUI_INK, 0x80);
+    Nui_Shout("TENKAICHI 4", x0, 44.0f, 23.0f, Nui_ColW() - 50.0f, 0, NUI_INK, 0x80);
     Nui_Upper(upper, title, sizeof(upper));
     w = Nui_Text(upper, x0, 60.0f, 6.5f, 0.0f, 0, NUI_INK, 0x80);
     if (crumb != NULL && crumb[0]) {
@@ -177,7 +186,7 @@ f32 Nui_SelStart(s32 cur) {
    the paper with a rule under each. Rows' tops are added up (a plain one NUI_ROW high, the chosen one NUI_SEL). */
 void Nui_List(const char *const *labels, s32 count, s32 cur, u32 dim, f32 *selY, s32 frames, f32 slide, s32 alpha) {
     char upper[96];
-    f32 x0 = Nui_X0() + slide, x1 = Nui_X0() + 215.0f + slide, rowTop = NUI_TOP, y;
+    f32 x0 = Nui_X0() + slide, x1 = Nui_X0() + Nui_ColW() + slide, rowTop = NUI_TOP, y;
     s32 i;
     *selY += (Nui_SelStart(cur) - *selY) * 0.4f;
     for (i = 0; i < count; i++) {
@@ -189,7 +198,7 @@ void Nui_List(const char *const *labels, s32 count, s32 cur, u32 dim, f32 *selY,
             y = *selY;
             Ps_Rect(x0 + 3.0f * PS_UNIT_X, y + 3.0f, x1 + 3.0f * PS_UNIT_X, y + NUI_SEL - 1.0f, NUI_RED, NUI_RED);
             Ps_Rect(x0, y, x1, y + NUI_SEL - 4.0f, NUI_INK, NUI_INK);
-            Nui_Shout(upper, x0 + 9.0f * PS_UNIT_X, y + 22.0f, 15.5f, x1 - x0 - 18.0f, 0,
+            Nui_Shout(upper, x0 + 9.0f * PS_UNIT_X, y + 25.5f, 15.5f, x1 - x0 - 18.0f, 0,
                       off ? Ps_Rgba(0x90, 0x90, 0x90, 0x80) : Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80), a);
             rowTop += NUI_SEL;
         } else {
@@ -204,7 +213,7 @@ void Nui_List(const char *const *labels, s32 count, s32 cur, u32 dim, f32 *selY,
 /* The speech balloon bottom left: the line about the choice, and the prompts in red (back NULL: none). */
 void Nui_Foot(const char *line, const char *confirm, const char *back) {
     char upper[96];
-    f32 x0 = Nui_X0(), x1 = x0 + 215.0f, y0 = 380.0f, y1 = 428.0f, r = 12.0f, e = 2.0f, bx, w;
+    f32 x0 = Nui_X0(), x1 = x0 + Nui_ColW(), y0 = 380.0f, y1 = 428.0f, r = 12.0f, e = 2.0f, bx, w;
     u32 ink = NUI_INK, white = Ps_Rgba(0xFF, 0xFF, 0xFF, 0x80);
     /* the balloon: a box with round corners, its frame then its inside */
     Ps_Rect(x0 + r * PS_UNIT_X, y0, x1 - r * PS_UNIT_X, y1, ink, ink);
