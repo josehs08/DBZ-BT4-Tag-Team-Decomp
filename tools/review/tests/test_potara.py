@@ -89,6 +89,7 @@ SETUP_PREFIX=r'''
 #include "sys/save.h"
 extern void *memset(void *,s32,u32);
 extern void ItemSet_GetStats(BattleItemSet *,s32 *,s32 *,s32);
+extern s32 Port_SkinItems(s32 code,s32 *out);
 '''
 PROBE=r'''
 #include "common.h"
