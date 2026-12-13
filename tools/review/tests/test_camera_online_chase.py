@@ -32,6 +32,7 @@ static void Port_ModsCamera(s32 side,s32 id,s32 pos,s32 rot,s32 paused){++calls;
 static s32 Port_ModsCamZoom(s32 side){return 800;}
 static s32 Port_ModsCamCollide(s32 side){return 1;}
 static void BtlCam_PortCollide(BtlCamView *v,s32 id){++collisions;v->pos.x+=1;}
+static void BtlCam_SmoothOnline(BtlCamView *v,s32 id){} /* (rollback smoothing: tested with the online camera) */
 static int selected,split=1,applied=-1;
 static void BtlCam_SelectView(s32 side){selected=side;}
 static void BtlCam_UpdateView(s32 side){assert(side==selected);split=1;applied=1;}
