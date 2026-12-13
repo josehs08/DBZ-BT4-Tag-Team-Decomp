@@ -72,7 +72,7 @@ f32 Nui_Right(void) {
 /* The left column's width (list, heading, balloon): 215 units on a 4:3 window, wider on a wider one so that the
    panel does not take two thirds of a 16:9 screen. */
 f32 Nui_ColW(void) {
-    return 215.0f - Ps_Left() * 0.9f;
+    return 215.0f - Ps_Left() * 0.4f;
 }
 
 /* A line in the display face (Bangers, fonts.tsv use 8; kind 3 of gs/tbo_text.c), as Nui_Text. */
@@ -149,7 +149,13 @@ void Nui_Panel(s32 pic, s32 size, const char *caption, f32 t, s32 alpha) {
         f32 u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
         w = h * pw / ph * PS_UNIT_X;
         if (w > (ix1 - ix0) * 1.1f) { h *= (ix1 - ix0) * 1.1f / w; w = (ix1 - ix0) * 1.1f; }
-        ax0 = cx - w * 0.5f + (1.0f - t) * 20.0f; ax1 = ax0 + w; ay1 = iy1 + 5.0f; ay0 = ay1 - h;
+        if (w < (ix1 - ix0) * 0.62f) { /* a narrow figure in a wide panel: bigger, its feet cut at the frame */
+            f32 k = (ix1 - ix0) * 0.62f / w;
+            if (k > 1.45f) k = 1.45f;
+            w *= k; h *= k;
+        }
+        ax0 = cx - w * 0.5f + (1.0f - t) * 20.0f; ax1 = ax0 + w;
+        ay0 = h > 410.0f ? iy0 + 12.0f : iy1 + 5.0f - h; ay1 = ay0 + h;
         if (ax0 < ix0) { u0 = (ix0 - ax0) / w; ax0 = ix0; }
         if (ax1 > ix1) { u1 = 1.0f - (ax1 - ix1) / w; ax1 = ix1; }
         if (ay0 < iy0) { v0 = (iy0 - ay0) / h; ay0 = iy0; }

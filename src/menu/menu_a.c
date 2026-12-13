@@ -872,9 +872,11 @@ static s32 MainMenu_NativeRun(void) {
             f32 bx = Nui_X0() + Nui_ColW() - 6.0f;
             for (i = 6; i >= 0; i--) { /* (right to left) */
                 s32 lit = (gSaveData->unlockFlags >> i) & 1;
-                Ps_Disc(bx, 56.0f, 4.0f, NUI_INK, NUI_INK);
-                Ps_Disc(bx, 56.0f, 2.8f, lit ? NUI_RED : NUI_PAPER, lit ? NUI_RED : NUI_PAPER);
-                bx -= 10.0f;
+                u32 orange = Ps_Rgba(0xF2, 0x8C, 0x1A, 0x80), shine = Ps_Rgba(0xFF, 0xD8, 0x6A, 0x80);
+                Ps_Disc(bx, 56.0f, 4.6f, NUI_INK, NUI_INK); /* (a dragon ball: orange with a red star; grey: missing) */
+                Ps_Disc(bx, 56.0f, 3.4f, lit ? shine : Ps_Rgba(0xC8, 0xC2, 0xB6, 0x80), lit ? orange : Ps_Rgba(0xB0, 0xAA, 0x9E, 0x80));
+                if (lit) Ps_Disc(bx, 56.4f, 1.1f, NUI_RED, NUI_RED);
+                bx -= 11.0f;
             }
         }
 
