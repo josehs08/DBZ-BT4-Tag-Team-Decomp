@@ -54,7 +54,10 @@ enum { T_HELLO = 1, T_HELLO_ACK = 2, T_INPUT = 3, T_BYE = 4, T_PING = 5, T_PONG 
 /* The version of what goes over the line. The greeting and its answer carry it, and two copies that differ do not
    start a match (the input packets changed with version 2: times for the ping were added; a copy that read them
    the old way took them for input). 1 was releases 0.1.8 and 0.1.9, which said no version. */
-enum { NET_VERSION = 0x42543414, IN_HEAD = 44 }; /* Shared bilingual stream timing; use the compatible gameplay ABI.
+enum { NET_VERSION = 0x42543415, IN_HEAD = 44 }; /* 0x42543415: the new menus' character select (src/menu/port_charsel.c:
+   its wider grid's moves, L1 / R1 for the costume, the live model's reads) is on in online sessions too, for both
+   players: a copy before it does other things with the same buttons, so it gets a pool and a handshake of its own. */
+/* (0x42543414 before it) Shared bilingual stream timing; use the compatible gameplay ABI.
    This keeps the mod's simulation in its own matchmaking pool and handshake.
    3 (0.1.15): the host's battle rules travel with its choices.
    4 (0.1.34): a session's start-up no longer follows the player's "Skip logos" / "Skip intro video" (0.1.32 and

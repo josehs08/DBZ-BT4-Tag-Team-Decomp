@@ -224,7 +224,7 @@ plate:
 }
 
 /* The grid's geometry: columns, a cell's size, the first cell's corner. */
-static void NuiSel_Layout(f32 gx0, f32 gy0, f32 gx1, f32 gy1, s32 count, s32 *cols, f32 *cw, f32 *ch) {
+static void NuiSel_Layout(f32 gx0, f32 gy0, f32 gx1, f32 gy1, s32 count, s32 force, s32 *cols, f32 *cw, f32 *ch) {
     void *res = MPACK_AT(gCharSel->chipPack, 1);
     f32 aspect = 1.1f, gap = 2.0f, w = gx1 - gx0, h = gy1 - gy0;
     s32 c;
@@ -232,14 +232,26 @@ static void NuiSel_Layout(f32 gx0, f32 gy0, f32 gx1, f32 gy1, s32 count, s32 *co
     for (c = 8; c < 20; c++) {
         s32 rows = (count + c - 1) / c;
         f32 cellW = (w - (f32)(c - 1) * gap * PS_UNIT_X) / (f32)c, cellH = cellW / PS_UNIT_X * aspect;
-        if ((f32)rows * (cellH + gap) - gap <= h) break;
+        if (force > 0 || (f32)rows * (cellH + gap) - gap <= h) break;
     }
+    if (force > 0) c = force;
     *cols = c;
     *cw = (w - (f32)(c - 1) * gap * PS_UNIT_X) / (f32)c;
     *ch = *cw / PS_UNIT_X * aspect;
     if ((f32)((count + c - 1) / c) * (*ch + gap) - gap > h) { /* (still too tall: squeezed down) */
         *ch = (h + gap) / (f32)((count + c - 1) / c) - gap;
     }
+}
+
+/* Online: the grid's columns as a 4:3 screen has them, whatever this window's shape (the cursor's moves follow the
+   columns, and the two players' copies must make the same moves with the same buttons). 0 offline. */
+static s32 NuiSel_NetCols(s32 count) {
+    extern int Port_NetSession(void);
+    s32 cols;
+    f32 cw, ch, pad = 7.0f, gx0 = 14.0f + 150.0f + 8.0f, gx1 = 512.0f - 14.0f - 92.0f - 8.0f;
+    if (!Port_NetSession()) return 0;
+    NuiSel_Layout(gx0 + pad * PS_UNIT_X, 46.0f + pad, gx1 - pad * PS_UNIT_X, 352.0f - pad, count, 0, &cols, &cw, &ch);
+    return cols;
 }
 
 /* The cells shown, in order: all but the empty and the locked ones (those nobody can open), as indexes of the
@@ -306,7 +318,7 @@ void NuiSel_Draw(void) {
     }
     Nui_Box(gx0, gy0, gx1, gy1, 3.0f, ink, white);
     count = NuiSel_List(0, list);
-    NuiSel_Layout(gx0 + pad * PS_UNIT_X, gy0 + pad, gx1 - pad * PS_UNIT_X, gy1 - pad, count, &cols, &cw, &ch);
+    NuiSel_Layout(gx0 + pad * PS_UNIT_X, gy0 + pad, gx1 - pad * PS_UNIT_X, gy1 - pad, count, NuiSel_NetCols(count), &cols, &cw, &ch);
     /* (the rows in the middle of the box, top to bottom) */
     top = gy0 + pad + ((gy1 - gy0 - 2.0f * pad) - ((f32)((count + cols - 1) / cols) * (ch + gap) - gap)) * 0.5f;
     sNsCols = cols;
@@ -424,6 +436,7 @@ s32 NuiSel_Move(s32 n, s32 pad) {
         return 0;
     }
     count = NuiSel_List(n, list);
+    if (NuiSel_NetCols(count) > 0) cols = NuiSel_NetCols(count); /* (online: not this window's shape) */
     idx = NuiSel_Pos(list, count, side->col + side->row * MCHR_COLS);
     if (count <= 1 || cols <= 0) return 0;
     if (idx < 0) idx = 0;

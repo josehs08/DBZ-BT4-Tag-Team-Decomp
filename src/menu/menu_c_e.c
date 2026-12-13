@@ -17,6 +17,7 @@ extern void NuiSel_Step(s32 mayStart);
 extern void SelView_Init(void); /* battle/view_a_d.c: the live model in the new menus' select */
 extern void SelView_Term(void);
 extern s32 SelView_Busy(void);
+extern int Port_NetSession(void);
 #include <stdio.h>
 #include <stdlib.h>
 /* include/battle/view_a.h holds these, but pulling it in clashes with menu_d.h (MsgWin_Init); the values are
@@ -799,7 +800,7 @@ void CharSel_Init(s32 section) {
     }
 #ifdef PORT
     /* the new menus: the model of the side that is choosing, live in its panel (menu/port_charsel.c) */
-    if (Nui_Enabled() && getenv("BT4_SEL3D_OFF") == NULL) {
+    if (Nui_Enabled() && (Port_NetSession() || getenv("BT4_SEL3D_OFF") == NULL)) { /* (online: always, on both) */
         SelView_Init();
     }
 #endif

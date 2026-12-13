@@ -20,8 +20,14 @@ extern f32 cosf(f32 x);
 s32 Nui_Enabled(void) {
     extern int Port_NativeMainMenu(void); /* port/src/gs/hd_models.c: the setting (host code: getenv's text is not
                                              reachable from here, only whether it is set) */
-    if (getenv("BT4_RENDER_TEST") != NULL || Port_NetSession()) {
+    if (getenv("BT4_RENDER_TEST") != NULL) {
         return 0;
+    }
+    if (Port_NetSession()) {
+        /* online: on for both, whatever each player's setting (the character select's moves and its live model
+           change what the game does with the same buttons; the two copies must do the same, and a copy without
+           them is not let in: NET_VERSION, port/src/gs/net.c) */
+        return 1;
     }
     return Port_NativeMainMenu();
 }
