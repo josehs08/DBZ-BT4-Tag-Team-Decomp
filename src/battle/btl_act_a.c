@@ -2040,6 +2040,18 @@ s32 BtlAct_Action63(BtlActBChr *chr, s32 phase) {
  *
  * Decide: BtlAct_DecideAttackFollow (follow-up inputs of the record).
  */
+/* This fork: Broly's melee attacks play faster (all seven Brolys of the BT4 roster). Only the animation rate changes:
+   damage, reach and every other value stay as they are. Both players need the same build (net version). */
+#define BT4_BROLY_ATTACK_RATE 1.15f
+static f32 BtlAct_AttackRateScale(BtlActBChr *chr) {
+    extern s32 BtlCharApi_GetChara(s32 actor);
+    const s32 fighter = BtlCharApi_GetChara(chr->objId);
+    if ((fighter >= 131 && fighter <= 133) || (fighter >= 188 && fighter <= 190) || fighter == 209) {
+        return BT4_BROLY_ATTACK_RATE;
+    }
+    return 1.0f;
+}
+
 s32 BtlAct_AttackHandler(BtlActBChr *chr, s32 phase) {
     BtlActBAttack *atk = &chr->attack;
     s32 *part = &chr->work[2];
@@ -2080,7 +2092,7 @@ s32 BtlAct_AttackHandler(BtlActBChr *chr, s32 phase) {
     if (phase == 1) {
         chr->unkD78 = 1.0f;
         if (*part < atk->parts - 1) {
-            BtlAnim_SetStep(chr, atk->rate * 2.0f);
+            BtlAnim_SetStep(chr, atk->rate * 2.0f * BtlAct_AttackRateScale(chr));
             if (BtlAnim_AdvanceThen(chr, atk->motion[*part + 1], 0.0f, 0)) {
                 (*part)++;
             }
@@ -2114,7 +2126,7 @@ s32 BtlAct_AttackHandler(BtlActBChr *chr, s32 phase) {
             BtlMove_Step(chr, 6, 6, 3, speed, accel);
         }
         BtlMove_ApplyGravity(chr);
-        BtlAnim_SetObjRate(chr, 2.0f);
+        BtlAnim_SetObjRate(chr, 2.0f * BtlAct_AttackRateScale(chr));
         BtlChar_SetFlag(chr, 0xD5);
         BtlChar_SetFxBit(chr, 0x3A);
         if (atk->flags & 0x40) {
